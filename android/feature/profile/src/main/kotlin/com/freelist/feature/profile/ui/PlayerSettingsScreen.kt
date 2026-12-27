@@ -325,8 +325,7 @@ private fun RangeSettingsSheet(
                                         textAlign = TextAlign.Center
                                     )
                                 },
-                                modifier = Modifier.weight(1f).height(34.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                modifier = Modifier.weight(1f).height(34.dp)
                             )
                         }
                     }
