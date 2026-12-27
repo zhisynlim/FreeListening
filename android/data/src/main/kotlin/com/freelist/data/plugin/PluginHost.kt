@@ -50,6 +50,15 @@ internal class PluginHost(
     private val sourceId: String,
     private val logSink: (String) -> Unit
 ) {
+    private val timeoutClients = java.util.concurrent.ConcurrentHashMap<Long, OkHttpClient>()
+
+    private fun clientForTimeout(timeoutMs: Long): OkHttpClient {
+        if (timeoutClients.size > 24) timeoutClients.clear()
+        return timeoutClients.getOrPut(timeoutMs) {
+            client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        }
+    }
+
     fun build(cx: JsContext, scope: Scriptable): Scriptable {
         val host = cx.newObject(scope)
         putFunction(host, "getString") { cx, scope, args ->
@@ -90,7 +99,7 @@ internal class PluginHost(
             val options = parseOptions(argMap(args, 1), url)
             val request = buildRequest(url, options, range = "bytes=0-1")
             val result = runCatching {
-                client.newBuilder().callTimeout(options.timeoutMs, TimeUnit.MILLISECONDS).build()
+                clientForTimeout(options.timeoutMs)
                     .newCall(request).execute().use { it.code.toDouble() }
             }.getOrElse { throw JsHostError(it.message ?: "网络请求失败") }
             result
@@ -100,7 +109,7 @@ internal class PluginHost(
             val options = parseOptions(argMap(args, 1), url)
             val request = buildRequest(url, options, range = "bytes=0-0")
             runCatching {
-                client.newBuilder().callTimeout(options.timeoutMs, TimeUnit.MILLISECONDS).build()
+                clientForTimeout(options.timeoutMs)
                     .newCall(request).execute().use { it.request.url.toString() }
             }.getOrElse { throw JsHostError(it.message ?: "网络请求失败") }
         }
@@ -275,7 +284,7 @@ internal class PluginHost(
         val url = argStr(args, 0)
         val options = parseOptions(argMap(args, 1), url)
         val request = buildRequest(url, options, range)
-        val callClient = client.newBuilder().callTimeout(options.timeoutMs, TimeUnit.MILLISECONDS).build()
+        val callClient = clientForTimeout(options.timeoutMs)
         val response = try {
             callClient.newCall(request).execute()
         } catch (t: Throwable) {

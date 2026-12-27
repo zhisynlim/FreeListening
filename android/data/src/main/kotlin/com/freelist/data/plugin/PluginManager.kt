@@ -34,6 +34,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -225,6 +226,7 @@ class PluginManager @Inject constructor(
     private val _sourceStates = MutableStateFlow<List<PluginBookSource>>(emptyList())
     val sourceStates: StateFlow<List<PluginBookSource>> = _sourceStates.asStateFlow()
     private val checkingSourceIds = HashSet<String>()
+    private val firstTabUrlCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val checkExecutor = Executors.newFixedThreadPool(8) { runnable ->
         Thread(runnable, "plugin-source-check").apply { isDaemon = true }
     }
@@ -680,17 +682,24 @@ class PluginManager @Inject constructor(
 
     private fun browseSource(sourceId: String, limit: Int): List<PluginBook> {
         val handle = acquire(sourceId)
-        val menus = jsToKotlin(handle.runtime.invoke(handle, "categoryMenus", emptyList())).asListAny()
-        var firstTabUrl = ""
-        outer@ for (menuRaw in menus) {
-            val menu = menuRaw.asStringMap()
-            for (tabRaw in menu["tabs"].asListAny()) {
-                val url = tabRaw.asStringMap().str("url").trim()
-                if (url.isNotBlank()) {
-                    firstTabUrl = url
-                    break@outer
+        val cachedTab = firstTabUrlCache[sourceId]
+            ?.takeIf { System.currentTimeMillis() - it.first < MENU_TAB_CACHE_TTL_MS }
+            ?.second
+        val firstTabUrl = cachedTab ?: run {
+            val menus = jsToKotlin(handle.runtime.invoke(handle, "categoryMenus", emptyList())).asListAny()
+            var found = ""
+            outer@ for (menuRaw in menus) {
+                val menu = menuRaw.asStringMap()
+                for (tabRaw in menu["tabs"].asListAny()) {
+                    val url = tabRaw.asStringMap().str("url").trim()
+                    if (url.isNotBlank()) {
+                        found = url
+                        break@outer
+                    }
                 }
             }
+            if (found.isNotBlank()) firstTabUrlCache[sourceId] = System.currentTimeMillis() to found
+            found
         }
         if (firstTabUrl.isBlank()) return emptyList()
         val pageRaw = handle.runtime.invoke(handle, "categoryPage", listOf(firstTabUrl))
@@ -822,6 +831,7 @@ class PluginManager @Inject constructor(
         private const val MAX_PLUGIN_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
         private const val MAX_PLUGIN_SINGLE_FILE_BYTES = 4 * 1024 * 1024
         private const val SLOW_SOURCE_THRESHOLD_MS = 3_000L
+        private const val MENU_TAB_CACHE_TTL_MS = 10 * 60 * 1000L
         private const val KEY_SLOW_THRESHOLD_MS = "slow_threshold_ms"
         private const val KEY_REMOVED_SOURCES = "removed_source_ids"
         private const val KEY_ENABLED_PREFIX = "source_enabled."

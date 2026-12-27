@@ -18,7 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -126,6 +126,10 @@ class ExoPlayerController @Inject constructor(
             runCatching { urlResolver.resolveAudio(item) }.getOrNull()
         }?.takeIf { it.url.isNotBlank() }
         if (resolved != null) {
+            if (resolvedUrls.size > 256) {
+                val now = System.currentTimeMillis()
+                resolvedUrls.entries.removeIf { now - it.value.at > URL_CACHE_TTL_MS }
+            }
             resolvedUrls[itemId] = ResolvedUrl(resolved.url, resolved.headers, System.currentTimeMillis())
             lastResolveFailedId = null
         }
@@ -167,6 +171,7 @@ class ExoPlayerController @Inject constructor(
     private var outroSkippedForItem: Boolean = false
 
     private val queue = mutableListOf<QueueEntry>()
+    private var queueSnapshot: List<QueueEntry> = emptyList()
 
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
@@ -218,11 +223,21 @@ class ExoPlayerController @Inject constructor(
     private fun buildPlayer(): ExoPlayer {
         // 喜马拉雅 CDN 对浏览器 UA 返回 403，对 ExoPlayer 默认 UA 返回 206；
         // 显式指定 UA 并允许跨协议重定向，避免 http -> https 等跳转失败。
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(HTTP_USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
-            .setReadTimeoutMs(READ_TIMEOUT_MS)
+        val mediaHttpClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val withUa = if (req.header("User-Agent") == null) {
+                    req.newBuilder().header("User-Agent", HTTP_USER_AGENT).build()
+                } else req
+                chain.proceed(withUa)
+            }
+            .build()
+        val httpFactory = OkHttpDataSource.Factory(mediaHttpClient)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         // 缺直链的条目（B 站分 P、喜马拉雅会员 / 付费声音等）在真正开播时才解析真实地址
         val resolvingFactory = ResolvingDataSource.Factory(
@@ -249,7 +264,7 @@ class ExoPlayerController @Inject constructor(
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             // 后台息屏播放时持有局部唤醒锁，避免部分 ROM 休眠后进度卡顿；暂停/释放时由 ExoPlayer 自动归还
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -753,11 +768,13 @@ class ExoPlayerController @Inject constructor(
         } else {
             queue.add(entry)
         }
+        queueSnapshot = queue.toList()
         snapshot()
     }
 
     override fun removeFromQueue(entry: QueueEntry) {
         queue.removeAll { it.itemId == entry.itemId }
+        queueSnapshot = queue.toList()
         snapshot()
     }
 
@@ -840,6 +857,7 @@ class ExoPlayerController @Inject constructor(
         scope.cancel()
         runCatching { player.release() }
         queue.clear()
+        queueSnapshot = emptyList()
         pendingItems.clear()
         resolvedUrls.clear()
         playlist = emptyList()
@@ -1023,7 +1041,7 @@ class ExoPlayerController @Inject constructor(
             currentItem = currentItem,
             playlist = playlist,
             currentIndex = currentIndex,
-            queue = if (queue.isEmpty()) emptyList() else queue.toList(),
+            queue = queueSnapshot,
             positionMs = if (duration > 0L) position.coerceAtMost(duration) else position,
             durationMs = duration,
             bufferedPositionMs = if (duration > 0L) buffered.coerceAtMost(duration) else buffered,
@@ -1094,11 +1112,11 @@ class ExoPlayerController @Inject constructor(
         private const val URL_CACHE_TTL_MS = 5 * 60_000L
         private const val TICK_MS = 500L
         private const val CONNECT_TIMEOUT_MS = 15_000
-        private const val READ_TIMEOUT_MS = 20_000
+        private const val READ_TIMEOUT_MS = 30_000
         private const val MIN_SKIP_REMAIN_MS = 10_000L
-        private const val MIN_BUFFER_MS = 15_000
-        private const val MAX_BUFFER_MS = 60_000
-        private const val BUFFER_FOR_PLAYBACK_MS = 1_500
+        private const val MIN_BUFFER_MS = 30_000
+        private const val MAX_BUFFER_MS = 120_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 1_200
         private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
         private const val LOAD_ERROR_RETRY_COUNT = 8
         private const val NETWORK_RETRY_BASE_DELAY_MS = 1_000L

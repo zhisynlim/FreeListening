@@ -14,8 +14,8 @@ android {
         applicationId = "com.freelist.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 71
-        versionName = "0.2.0beta10"
+        versionCode = 72
+        versionName = "0.3.0"
     }
 
     signingConfigs {
@@ -105,6 +105,7 @@ dependencies {
 
     // 图片
     implementation(libs.coil.compose)
+    implementation(libs.coil)
 
     // 异步
     implementation(libs.coroutines.core)

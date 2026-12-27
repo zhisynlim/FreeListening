@@ -41,6 +41,15 @@ interface RssDao {
     @Query("SELECT * FROM rss_item")
     fun observeAllItems(): Flow<List<RssItemEntity>>
 
+    @Query("SELECT feedId, COUNT(*) AS count FROM rss_item GROUP BY feedId")
+    fun observeFeedCounts(): Flow<List<FeedItemCount>>
+
+    @Query("SELECT feedId, COUNT(*) AS count FROM rss_item GROUP BY feedId")
+    suspend fun getFeedCounts(): List<FeedItemCount>
+
+    @Query("SELECT DISTINCT feedId FROM rss_item WHERE title LIKE '%' || :keyword || '%'")
+    suspend fun getFeedIdsWithItemTitle(keyword: String): List<String>
+
     @Query("SELECT * FROM rss_item WHERE title LIKE '%' || :keyword || '%' ORDER BY publishedAt DESC LIMIT 60")
     suspend fun searchItems(keyword: String): List<RssItemEntity>
 
@@ -50,3 +59,8 @@ interface RssDao {
     @Query("DELETE FROM rss_item WHERE feedId = :feedId")
     suspend fun deleteItemsByFeed(feedId: String)
 }
+
+data class FeedItemCount(
+    val feedId: String,
+    val count: Int
+)

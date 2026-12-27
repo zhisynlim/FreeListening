@@ -24,7 +24,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -50,6 +53,79 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private val shareLinkResolver = ShareLinkResolver(client)
     private val pluginBookCache = ConcurrentHashMap<String, PluginBook>()
 
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pluginDetailLock = Any()
+    private val metaDetailCache = LinkedHashMap<String, Pair<Long, com.freelist.data.plugin.PluginBookDetail>>()
+    private val episodeDetailCache = LinkedHashMap<String, Pair<Long, com.freelist.data.plugin.PluginBookDetail>>()
+    private val episodeInFlight = HashMap<String, CompletableDeferred<com.freelist.data.plugin.PluginBookDetail?>>()
+
+    /** 非分集详情缓存：短时复用，避免重复进入详情时重复联网 */
+    private suspend fun cachedPluginMeta(
+        pluginKey: String,
+        sourceId: String,
+        bookUrl: String
+    ): com.freelist.data.plugin.PluginBookDetail? {
+        synchronized(pluginDetailLock) {
+            val hit = metaDetailCache[pluginKey]
+            if (hit != null && System.currentTimeMillis() - hit.first < PLUGIN_DETAIL_TTL_MS) return hit.second
+        }
+        val fresh = runCatching {
+            pluginManager.bookDetail(sourceId, bookUrl, loadEpisodes = false, loadFullPages = false)
+        }.onFailure { Timber.tag("Plugin").w(it, "插件详情加载失败：%s", jsErrorMessage(it)) }.getOrNull()
+        if (fresh != null) {
+            synchronized(pluginDetailLock) {
+                metaDetailCache.remove(pluginKey)
+                metaDetailCache[pluginKey] = System.currentTimeMillis() to fresh
+                while (metaDetailCache.size > 24) {
+                    metaDetailCache.remove(metaDetailCache.keys.first())
+                }
+            }
+        }
+        return fresh
+    }
+
+    /** 分集详情缓存 + 并发 single-flight：并发或重复请求同一本书分集时只发起一次网络/JS 加载 */
+    private suspend fun cachedPluginEpisodes(
+        pluginKey: String,
+        sourceId: String,
+        bookUrl: String,
+        loadFullPages: Boolean
+    ): com.freelist.data.plugin.PluginBookDetail? {
+        val cacheKey = "$pluginKey|$loadFullPages"
+        val deferred: Deferred<com.freelist.data.plugin.PluginBookDetail?> = synchronized(pluginDetailLock) {
+            val hit = episodeDetailCache[cacheKey]
+            if (hit != null && System.currentTimeMillis() - hit.first < PLUGIN_DETAIL_TTL_MS) {
+                return hit.second
+            }
+            episodeInFlight[cacheKey] ?: run {
+                val created = CompletableDeferred<com.freelist.data.plugin.PluginBookDetail?>()
+                episodeInFlight[cacheKey] = created
+                repoScope.launch {
+                    val result = runCatching {
+                        pluginManager.bookDetail(
+                            sourceId = sourceId,
+                            bookUrl = bookUrl,
+                            loadEpisodes = true,
+                            loadFullPages = loadFullPages
+                        )
+                    }.onFailure { Timber.tag("Plugin").w(it, "插件章节加载失败：%s", jsErrorMessage(it)) }.getOrNull()
+                    if (result != null) {
+                        synchronized(pluginDetailLock) {
+                            episodeDetailCache[cacheKey] = System.currentTimeMillis() to result
+                            while (episodeDetailCache.size > 24) {
+                                episodeDetailCache.remove(episodeDetailCache.keys.first())
+                            }
+                        }
+                    }
+                    synchronized(pluginDetailLock) { episodeInFlight.remove(cacheKey) }
+                    created.complete(result)
+                }
+                created
+            }
+        }
+        return deferred.await()
+    }
+
     init {
         // 清理历史版本误把网页当 RSS 导入留下的 0 集无效记录（后台 IO 线程执行，不阻塞启动）
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -67,10 +143,10 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private var hotPluginCache: Pair<Long, List<PluginBook>>? = null
 
     override fun observeFeeds(): Flow<List<RssFeed>> =
-        combine(rssDao.observeFeeds(), rssDao.observeAllItems()) { feeds, items ->
-            val counts = items.groupingBy { it.feedId }.eachCount()
+        combine(rssDao.observeFeeds(), rssDao.observeFeedCounts()) { feeds, countRows ->
+            val counts = countRows.associate { it.feedId to it.count }
             feeds.map { it.toDomain(itemCount = counts[it.id] ?: 0) }
-        }
+        }.distinctUntilChanged()
 
     override suspend fun addFeed(url: String): Result<RssFeed> = withContext(Dispatchers.IO) {
         val cleaned = shareLinkResolver.extractFirstUrl(url) ?: url.trim()
@@ -193,9 +269,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
             val (sourceId, bookUrl, keyTitle) = parsed
             val cached = pluginBookCache[pluginKey]
             return withContext(Dispatchers.IO) {
-                val detail = runCatching {
-                    pluginManager.bookDetail(sourceId, bookUrl, loadEpisodes = false, loadFullPages = false)
-                }.onFailure { Timber.tag("Plugin").w(it, "插件详情加载失败：%s", jsErrorMessage(it)) }.getOrNull()
+                val detail = cachedPluginMeta(pluginKey, sourceId, bookUrl)
                 val info = pluginManager.allSourceInfos().firstOrNull { it.id == sourceId }
                 val fallback = cached
                 ContentCollection(
@@ -226,15 +300,12 @@ class OtherSourcesRepositoryImpl @Inject constructor(
             return withContext(Dispatchers.IO) {
                 val info = pluginManager.allSourceInfos().firstOrNull { it.id == sourceId }
                 val cached = pluginBookCache[pluginKey]
-                val detail = runCatching {
-                    pluginManager.bookDetail(
-                        sourceId = sourceId,
-                        bookUrl = bookUrl,
-                        loadEpisodes = true,
-                        loadFullPages = info?.multipleEpisodePages == true
-                    )
-                }.onFailure { Timber.tag("Plugin").w(it, "插件章节加载失败：%s", jsErrorMessage(it)) }.getOrNull()
-                    ?: return@withContext emptyList()
+                val detail = cachedPluginEpisodes(
+                    pluginKey = pluginKey,
+                    sourceId = sourceId,
+                    bookUrl = bookUrl,
+                    loadFullPages = info?.multipleEpisodePages == true
+                ) ?: return@withContext emptyList()
                 val cid = collectionId(feedId)
                 val collectionTitle = detail.title?.takeIf { it.isNotBlank() } ?: cached?.title ?: keyTitle?.takeIf { it.isNotBlank() } ?: info?.name ?: "插件内容"
                 val author = detail.author ?: cached?.author
@@ -332,6 +403,10 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) { pluginManager.uninstall(pluginId) }
         hotPluginCache = null
         pluginBookCache.clear()
+        synchronized(pluginDetailLock) {
+            metaDetailCache.clear()
+            episodeDetailCache.clear()
+        }
     }
 
     override suspend fun hotPluginCollections(): List<ContentCollection> = withContext(Dispatchers.IO) {
@@ -396,14 +471,16 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     override suspend fun searchRss(keyword: String): List<ContentCollection> = withContext(Dispatchers.IO) {
         val kw = keyword.trim()
         if (kw.isEmpty()) return@withContext hotRssCollections()
+        val itemHitIds = rssDao.getFeedIdsWithItemTitle(kw).toHashSet()
+        val counts = rssDao.getFeedCounts().associate { it.feedId to it.count }
         rssDao.getFeeds()
             .filter { feed ->
                 feed.title.contains(kw, true) ||
                     feed.author?.contains(kw, true) == true ||
                     feed.description?.contains(kw, true) == true ||
-                    rssDao.getItems(feed.id).any { it.title.contains(kw, true) }
+                    feed.id in itemHitIds
             }
-            .map { feed -> feed.toCollection(itemCount = rssDao.getItems(feed.id).size) }
+            .map { feed -> feed.toCollection(itemCount = counts[feed.id] ?: 0) }
     }
 
     override suspend fun resolveAudio(item: PlayableItem): ResolvedAudio? {
@@ -567,6 +644,9 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private fun PluginBook.toPluginCollection(): ContentCollection {
         val key = encodePluginBookKey(sourceId, bookUrl, title)
         pluginBookCache[key] = this
+        if (pluginBookCache.size > 1200) {
+            pluginBookCache.keys.take(300).forEach { pluginBookCache.remove(it) }
+        }
         return ContentCollection(
             id = collectionId(key),
             sourceType = SourceType.RSS,
@@ -624,6 +704,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         private const val COLLECTION_PREFIX = "rss:"
         private const val PLUGIN_BOOK_PREFIX = "pluginbook:"
         private const val HOT_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val PLUGIN_DETAIL_TTL_MS = 90 * 1000L
         private const val MAX_ITEMS = 300
         fun collectionId(feedId: String): String = "rss:$feedId"
     }
