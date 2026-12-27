@@ -566,8 +566,8 @@ internal fun PluginManagementScreen(
 private fun SourceFilterChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
-    labelColor: Color = Color.Unspecified
+    labelColor: Color = Color.Unspecified,
+    onClick: () -> Unit
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
         FilterChip(
