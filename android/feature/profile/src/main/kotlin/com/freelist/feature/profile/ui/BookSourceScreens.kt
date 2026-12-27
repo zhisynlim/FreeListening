@@ -379,7 +379,6 @@ internal fun PluginManagementScreen(
                                     if (actionTargets.isNotEmpty() && !state.isCheckingSources) showBatchDeleteConfirm = true
                                 }
                             )
-                            Spacer(Modifier.width(0.dp))
                         }
 
                         // 第二行：书源分类筛选 + 高延迟阈值自定义
