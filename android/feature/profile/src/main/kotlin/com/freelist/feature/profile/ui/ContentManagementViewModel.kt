@@ -1,5 +1,7 @@
 package com.freelist.feature.profile.ui
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +16,7 @@ import com.freelist.domain.repository.AppSettingsRepository
 import com.freelist.domain.repository.DownloadRepository
 import com.freelist.domain.repository.OtherSourcesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +46,7 @@ data class ContentManagementUiState(
 
 @HiltViewModel
 class ContentManagementViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val otherSourcesRepository: OtherSourcesRepository,
     private val downloadRepository: DownloadRepository,
     private val appSettingsRepository: AppSettingsRepository
@@ -171,6 +175,58 @@ class ContentManagementViewModel @Inject constructor(
         }
     }
 
+    fun importPluginFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isBusy = true, message = null, isError = false) }
+            try {
+                val resolver = context.contentResolver
+                val displayName = resolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalArgumentException("无法打开所选文件")
+                if (bytes.size > 12 * 1024 * 1024) {
+                    _uiState.update { it.copy(isBusy = false, message = "插件包不能超过 12MB", isError = true) }
+                    return@launch
+                }
+                val fallback = displayName ?: uri.lastPathSegment?.substringAfterLast('/')
+                when (val result = otherSourcesRepository.importPluginZip(bytes, fallback)) {
+                    is Result.Success -> _uiState.update { it.copy(isBusy = false, message = result.data, isError = false) }
+                    is Result.Failure -> _uiState.update { it.copy(isBusy = false, message = result.error.displayMessage(), isError = true) }
+                }
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(isBusy = false, message = "读取插件文件失败：${t.message ?: "文件不可访问"}", isError = true) }
+            }
+        }
+    }
+
+    fun importOpmlFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isBusy = true, message = null, isError = false) }
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalArgumentException("无法打开所选文件")
+                if (bytes.size > 4 * 1024 * 1024) {
+                    _uiState.update { it.copy(isBusy = false, message = "OPML 文件过大", isError = true) }
+                    return@launch
+                }
+                when (val result = otherSourcesRepository.importOpml(String(bytes, Charsets.UTF_8))) {
+                    is Result.Success -> _uiState.update { it.copy(isBusy = false, message = "OPML 导入完成：成功导入 ${result.data} 个订阅源", isError = false) }
+                    is Result.Failure -> _uiState.update { it.copy(isBusy = false, message = result.error.displayMessage(), isError = true) }
+                }
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(isBusy = false, message = "读取 OPML 失败：${t.message ?: "文件不可访问"}", isError = true) }
+            }
+        }
+    }
+
     fun importPluginBytes(bytes: ByteArray, fallbackName: String?) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, message = null, isError = false) }
@@ -232,7 +288,7 @@ class ContentManagementViewModel @Inject constructor(
 
     fun checkPluginSource(sourceId: String) {
         if (_uiState.value.pluginSources.firstOrNull { it.id == sourceId }?.health == PluginSourceHealth.CHECKING) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { otherSourcesRepository.checkPluginSource(sourceId) }
             result.exceptionOrNull()?.let { showMessage("检测失败：${it.message}", isError = true) }
         }
@@ -240,7 +296,7 @@ class ContentManagementViewModel @Inject constructor(
 
     fun checkAllPluginSources() {
         if (_uiState.value.isCheckingSources) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isCheckingSources = true, message = null) }
             val sources = otherSourcesRepository.getPluginSources()
             if (sources.isEmpty()) {

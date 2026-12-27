@@ -68,6 +68,7 @@ object FeedParser {
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(StringReader(text))
 
+        var rootLocal: String? = null
         var feedTitle: String? = null
         var feedAuthor: String? = null
         var feedCover: String? = null
@@ -86,6 +87,7 @@ object FeedParser {
                 XmlPullParser.START_TAG -> {
                     val raw = parser.name ?: ""
                     val tag = localName(raw)
+                    if (rootLocal == null) rootLocal = tag
                     when {
                         raw.equals("item", true) || raw.equals("entry", true) -> {
                             item = ItemBuilder()
@@ -142,7 +144,8 @@ object FeedParser {
                                 }
                                 if (target.link == null) target.link = href
                             }
-                            currentLeaf = null
+                            currentLeaf = if (href.isNullOrBlank() && target != null) raw else null
+                            if (currentLeaf != null) textBuffer.setLength(0)
                         }
 
                         tag in LEAF_TAGS -> {
@@ -197,13 +200,16 @@ object FeedParser {
             event = parser.next()
         }
 
-        if (feedTitle.isNullOrBlank() && items.isEmpty()) return null
+        // 必须是标准 RSS / Atom / RDF 根节点且包含单集，避免把网页 HTML 的 <title> 当成播客导入
+        if (rootLocal !in setOf("rss", "feed", "rdf")) return null
+        val validItems = items.filter { it.title.isNotBlank() || !it.audioUrl.isNullOrBlank() }
+        if (validItems.isEmpty()) return null
         return ParsedFeed(
             title = feedTitle?.takeIf { it.isNotBlank() } ?: "未命名订阅源",
             author = feedAuthor?.takeIf { it.isNotBlank() },
             coverUrl = feedCover?.takeIf { it.startsWith("http") },
             description = feedDescription?.takeIf { it.isNotBlank() },
-            items = items.filter { it.title.isNotBlank() || !it.audioUrl.isNullOrBlank() }
+            items = validItems
         )
     }
 
@@ -221,6 +227,7 @@ object FeedParser {
         if (item != null) {
             when (tag) {
                 "title" -> if (item.title == null) item.title = cleanText(value)
+                "link" -> if (item.link == null) item.link = value.trim()
                 "guid", "id" -> if (item.guid == null) item.guid = value
                 "duration" -> if (item.durationMs == null) item.durationMs = parseDurationMs(value)
                 "pubdate", "published", "updated" -> if (item.publishedAt == null) item.publishedAt = parseDateMs(value)

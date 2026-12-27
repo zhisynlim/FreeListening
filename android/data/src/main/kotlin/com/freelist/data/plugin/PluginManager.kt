@@ -225,7 +225,7 @@ class PluginManager @Inject constructor(
     private val _sourceStates = MutableStateFlow<List<PluginBookSource>>(emptyList())
     val sourceStates: StateFlow<List<PluginBookSource>> = _sourceStates.asStateFlow()
     private val checkingSourceIds = HashSet<String>()
-    private val checkExecutor = Executors.newCachedThreadPool { runnable ->
+    private val checkExecutor = Executors.newFixedThreadPool(8) { runnable ->
         Thread(runnable, "plugin-source-check").apply { isDaemon = true }
     }
 
@@ -579,46 +579,48 @@ class PluginManager @Inject constructor(
     }
 
     suspend fun checkSource(sourceId: String): PluginBookSource {
-        ensureLoaded()
-        val startedAt = System.currentTimeMillis()
-        synchronized(lock) {
-            checkingSourceIds.add(sourceId)
-            publishLocked()
+        return withContext(Dispatchers.IO) {
+            ensureLoaded()
+            val startedAt = System.currentTimeMillis()
+            synchronized(lock) {
+                checkingSourceIds.add(sourceId)
+                publishLocked()
+            }
+            val future = checkExecutor.submit(Callable {
+                runSourceProbe(sourceId)
+            })
+            val result = try {
+                future.get(22, TimeUnit.SECONDS)
+            } catch (timeout: TimeoutException) {
+                future.cancel(true)
+                Pair(PluginSourceHealth.FAILED, "检测超时（超过 22 秒未响应）")
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                future.cancel(true)
+                Pair(PluginSourceHealth.FAILED, "检测已取消")
+            } catch (t: Throwable) {
+                future.cancel(true)
+                Pair(PluginSourceHealth.FAILED, jsErrorMessage(t.cause ?: t))
+            }
+            val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+            val finalHealth = if (result.first == PluginSourceHealth.HEALTHY && latency >= SLOW_SOURCE_THRESHOLD_MS) {
+                PluginSourceHealth.SLOW
+            } else {
+                result.first
+            }
+            val finalMessage = if (finalHealth == PluginSourceHealth.SLOW) "响应较慢" else result.second
+            synchronized(lock) {
+                checkingSourceIds.remove(sourceId)
+                prefs.edit()
+                    .putString(KEY_HEALTH_PREFIX + sourceId, finalHealth.name)
+                    .putLong(KEY_LATENCY_PREFIX + sourceId, latency)
+                    .putString(KEY_MESSAGE_PREFIX + sourceId, finalMessage.take(100))
+                    .apply()
+                publishLocked()
+            }
+            _sourceStates.value.firstOrNull { it.id == sourceId }
+                ?: throw IllegalStateException("插件书源不存在")
         }
-        val future = checkExecutor.submit(Callable {
-            runSourceProbe(sourceId)
-        })
-        val result = try {
-            future.get(22, TimeUnit.SECONDS)
-        } catch (timeout: TimeoutException) {
-            future.cancel(true)
-            Pair(PluginSourceHealth.FAILED, "检测超时（超过 22 秒未响应）")
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            future.cancel(true)
-            Pair(PluginSourceHealth.FAILED, "检测已取消")
-        } catch (t: Throwable) {
-            future.cancel(true)
-            Pair(PluginSourceHealth.FAILED, jsErrorMessage(t.cause ?: t))
-        }
-        val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-        val finalHealth = if (result.first == PluginSourceHealth.HEALTHY && latency >= SLOW_SOURCE_THRESHOLD_MS) {
-            PluginSourceHealth.SLOW
-        } else {
-            result.first
-        }
-        val finalMessage = if (finalHealth == PluginSourceHealth.SLOW) "响应较慢" else result.second
-        synchronized(lock) {
-            checkingSourceIds.remove(sourceId)
-            prefs.edit()
-                .putString(KEY_HEALTH_PREFIX + sourceId, finalHealth.name)
-                .putLong(KEY_LATENCY_PREFIX + sourceId, latency)
-                .putString(KEY_MESSAGE_PREFIX + sourceId, finalMessage.take(100))
-                .apply()
-            publishLocked()
-        }
-        return _sourceStates.value.firstOrNull { it.id == sourceId }
-            ?: throw IllegalStateException("插件书源不存在")
     }
 
     private fun runSourceProbe(sourceId: String): Pair<PluginSourceHealth, String> {

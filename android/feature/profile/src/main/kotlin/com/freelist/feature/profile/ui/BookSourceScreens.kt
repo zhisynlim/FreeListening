@@ -51,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -161,7 +160,6 @@ internal fun PluginManagementScreen(
     viewModel: ContentManagementViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
     var urlInputOpen by rememberSaveable { mutableStateOf(false) }
     var pluginUrl by rememberSaveable { mutableStateOf("") }
     var sourceFilter by rememberSaveable { mutableStateOf("all") }
@@ -175,19 +173,7 @@ internal fun PluginManagementScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val resolver = context.contentResolver
-            val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { cursor ->
-                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-                }
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
-            viewModel.importPluginBytes(bytes, name ?: uri.lastPathSegment?.substringAfterLast('/'))
-        }.onFailure {
-            viewModel.reportError("读取所选插件文件失败，请确认文件可访问")
-        }
+        if (uri != null) viewModel.importPluginFile(uri)
     }
 
     val sources = state.pluginSources
@@ -564,20 +550,12 @@ internal fun RssSubscriptionScreen(
     viewModel: ContentManagementViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
     var rssUrl by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) { viewModel.consumeMessage() }
 
     val opmlPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalArgumentException("无法读取所选文件")
-            viewModel.importOpml(String(bytes, Charsets.UTF_8))
-        }.onFailure {
-            viewModel.reportError("读取所选 OPML 文件失败，请确认文件为文本格式且可访问")
-        }
+        if (uri != null) viewModel.importOpmlFile(uri)
     }
 
     Column(

@@ -18,7 +18,10 @@ import com.freelist.domain.model.RssFeed
 import com.freelist.domain.model.SourceType
 import com.freelist.domain.repository.OtherSourcesRepository
 import com.freelist.domain.repository.ResolvedAudio
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
@@ -44,6 +47,20 @@ class OtherSourcesRepositoryImpl @Inject constructor(
 ) : OtherSourcesRepository {
 
     private val pluginBookCache = ConcurrentHashMap<String, PluginBook>()
+
+    init {
+        // 清理历史版本误把网页当 RSS 导入留下的 0 集无效记录（后台 IO 线程执行，不阻塞启动）
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                rssDao.getFeeds().forEach { feed ->
+                    if (rssDao.getItems(feed.id).isEmpty()) {
+                        rssDao.deleteFeed(feed.id)
+                        Timber.tag("RSS").w("已自动移除 0 集无效订阅：%s", feed.url)
+                    }
+                }
+            }
+        }
+    }
     @Volatile
     private var hotPluginCache: Pair<Long, List<PluginBook>>? = null
 
@@ -60,6 +77,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         if (normalized == null) return@withContext Result.Failure(AppError.Remote("请输入有效的 RSS / Atom 链接"))
         try {
             val parsed = fetchAndParse(normalized)
+            if (parsed.items.isEmpty()) return@withContext Result.Failure(AppError.Remote("未解析到任何单集，请确认是有效的播客 RSS 地址"))
             val existing = rssDao.getFeedByUrl(normalized)
             val id = existing?.id ?: UUID.nameUUIDFromBytes(normalized.toByteArray()).toString()
             val now = System.currentTimeMillis()
@@ -365,7 +383,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
             val body = response.body?.string().orEmpty()
-            return FeedParser.parse(body) ?: throw IllegalStateException("不是有效的 RSS / Atom 内容")
+            return FeedParser.parse(body) ?: throw IllegalStateException("未解析到播客单集，请确认输入的是 RSS / Atom 订阅链接而不是网页链接")
         }
     }
 
