@@ -207,7 +207,26 @@ fun ProgramDetailView(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回上一级")
             }
-            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                state.selectedAlbum?.let { current ->
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Text(
+                            text = programSourceLabel(current),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
             IconButton(onClick = viewModel::toggleSelectedBookshelf) {
                 Icon(
                     imageVector = if (inBookshelf) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -637,7 +656,7 @@ private fun ProgramHeader(state: DiscoverUiState) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.Top
+        verticalAlignment = Alignment.CenterVertically
     ) {
         val isBili = album.id.startsWith("bili:") || album.platformRef?.platform == "bilibili"
         var rawCoverRatio by remember(album.coverUrl) { mutableStateOf(1f) }
@@ -683,48 +702,37 @@ private fun ProgramHeader(state: DiscoverUiState) {
         }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = album.title.ifBlank { "未命名节目" },
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            ProgramMetaRow("作者 / 演播", album.author?.takeIf { it.isNotBlank() } ?: "未署名")
+            ProgramMetaRow("作者", album.author?.takeIf { it.isNotBlank() } ?: "未署名")
             ProgramMetaRow("状态", if (album.itemCount > 0) "更新至 ${album.itemCount} 集" else "集数待更新")
-            album.category?.takeIf { it.isNotBlank() }?.let { ProgramMetaRow("分类", it) }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            ) {
-                Text(
-                    text = programSourceLabel(album),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
         }
     }
 }
 
 @Composable
 private fun ProgramMetaRow(label: String, value: String) {
-    Row(verticalAlignment = Alignment.Top) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }

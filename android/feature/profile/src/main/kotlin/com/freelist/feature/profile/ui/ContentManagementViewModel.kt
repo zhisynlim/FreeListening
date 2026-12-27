@@ -319,6 +319,10 @@ class ContentManagementViewModel @Inject constructor(
         }
     }
 
+    fun selectAllSources(sourceIds: List<String>) {
+        _uiState.update { it.copy(selectedSourceIds = it.selectedSourceIds + sourceIds) }
+    }
+
     fun clearSourceSelection() {
         _uiState.update { it.copy(selectedSourceIds = emptySet()) }
     }

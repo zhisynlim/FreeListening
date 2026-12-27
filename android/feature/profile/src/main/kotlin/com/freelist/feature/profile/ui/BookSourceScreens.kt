@@ -341,47 +341,49 @@ internal fun PluginManagementScreen(
             if (sources.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 第一行：功能操作（等高等字号、单行横滑不折字）
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = viewModel::checkAllPluginSources,
-                                enabled = !state.isCheckingSources,
-                                modifier = Modifier.heightIn(min = 40.dp)
+                        // 第一行：功能操作（与第二行 chips 同字号、同高度，四个按钮等宽一行排开）
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (state.isCheckingSources) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    Spacer(Modifier.size(6.dp))
+                                OutlinedButton(
+                                    onClick = viewModel::checkAllPluginSources,
+                                    enabled = !state.isCheckingSources,
+                                    modifier = Modifier.weight(1f).height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                                ) {
+                                    Text(if (state.isCheckingSources) "检测中" else "检测全部", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                 }
-                                Text(if (state.isCheckingSources) "检测中…" else "检测全部", fontSize = 14.sp, maxLines = 1, softWrap = false)
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.disablePluginSources(failedSources.map { it.id }) },
-                                enabled = !state.isCheckingSources && failedSources.isNotEmpty(),
-                                modifier = Modifier.heightIn(min = 40.dp)
-                            ) {
-                                Text("停用失效", fontSize = 14.sp, maxLines = 1, softWrap = false)
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.disablePluginSources(slowSources.map { it.id }) },
-                                enabled = !state.isCheckingSources && slowSources.isNotEmpty(),
-                                modifier = Modifier.heightIn(min = 40.dp)
-                            ) {
-                                Text("停用高延迟", fontSize = 14.sp, maxLines = 1, softWrap = false)
-                            }
-                            OutlinedButton(
-                                onClick = { showBatchDeleteConfirm = true },
-                                enabled = state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.heightIn(min = 40.dp)
-                            ) {
-                                Text("删除所选", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                OutlinedButton(
+                                    onClick = { viewModel.disablePluginSources(failedSources.map { it.id }) },
+                                    enabled = !state.isCheckingSources && failedSources.isNotEmpty(),
+                                    modifier = Modifier.weight(1f).height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                                ) {
+                                    Text("停用失效", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.disablePluginSources(slowSources.map { it.id }) },
+                                    enabled = !state.isCheckingSources && slowSources.isNotEmpty(),
+                                    modifier = Modifier.weight(1f).height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                                ) {
+                                    Text("停用高延迟", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                                OutlinedButton(
+                                    onClick = { showBatchDeleteConfirm = true },
+                                    enabled = state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.weight(1f).height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
+                                ) {
+                                    Text("删除所选", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
 
@@ -403,29 +405,32 @@ internal fun PluginManagementScreen(
                                 OutlinedButton(
                                     onClick = { showThresholdDialog = true },
                                     modifier = Modifier.height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
                                     Text("阈值 $thresholdLabel", fontSize = 12.sp, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
 
-                        if (state.selectedSourceIds.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "已选 ${state.selectedSourceIds.size} 项",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1
+                            )
+                            TextButton(onClick = { viewModel.selectAllSources(filteredSources.map { it.id }) }) {
+                                Text("全选", fontSize = 12.sp, maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = { viewModel.clearSourceSelection() },
+                                enabled = state.selectedSourceIds.isNotEmpty()
                             ) {
-                                Text(
-                                    text = "已选 ${state.selectedSourceIds.size} 项（勾选左侧方框或点击行可选中）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                TextButton(onClick = { viewModel.clearSourceSelection() }) {
-                                    Text("取消选择", fontSize = 12.sp, maxLines = 1)
-                                }
+                                Text("取消选择", fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
@@ -584,7 +589,7 @@ private fun SourceFilterChip(label: String, selected: Boolean, onClick: () -> Un
         FilterChip(
             selected = selected,
             onClick = onClick,
-            label = { Text(label, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false) },
+            label = { Text(label, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false) },
             modifier = Modifier.height(32.dp)
         )
     }

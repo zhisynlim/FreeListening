@@ -53,6 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.freelist.domain.model.PlaybackPreferences
 
@@ -104,8 +109,6 @@ internal fun PlayerSettingsScreen(
     var showSeekSheet by remember { mutableStateOf(false) }
     var showRangeSheet by remember { mutableStateOf(false) }
     var showPrecacheSheet by remember { mutableStateOf(false) }
-    var showCustomRangeDialog by remember { mutableStateOf(false) }
-    var customRangeText by remember { mutableStateOf(preferences.playlistRangeSize.toString()) }
     val cacheState by cacheViewModel.uiState.collectAsState()
 
     Column(
@@ -162,10 +165,6 @@ internal fun PlayerSettingsScreen(
         RangeSettingsSheet(
             preferences = preferences,
             onSetPlaylistRangeSize = onSetPlaylistRangeSize,
-            onRequestCustom = {
-                customRangeText = preferences.playlistRangeSize.toString()
-                showCustomRangeDialog = true
-            },
             onDone = { showRangeSheet = false }
         )
     }
@@ -197,37 +196,6 @@ internal fun PlayerSettingsScreen(
         }
     }
 
-    if (showCustomRangeDialog) {
-        val customValue = customRangeText.toIntOrNull()
-        AlertDialog(
-            onDismissRequest = { showCustomRangeDialog = false },
-            title = { Text("自定义每段集数", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                OutlinedTextField(
-                    value = customRangeText,
-                    onValueChange = { value -> customRangeText = value.filter(Char::isDigit).take(3) },
-                    singleLine = true,
-                    label = { Text("每段集数") },
-                    supportingText = { Text("可输入 5–500，详情页将按此数量生成范围") },
-                    isError = customValue == null || customValue !in 5..500,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (customValue != null) onSetPlaylistRangeSize(customValue)
-                        showCustomRangeDialog = false
-                    },
-                    enabled = customValue != null && customValue in 5..500
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomRangeDialog = false }) { Text("取消") }
-            }
-        )
-    }
 }
 
 /**
@@ -316,39 +284,53 @@ private fun SeekSettingsSheet(
     }
 }
 
-/** 二级面板：节目列表分段大小 N（50 / 100 / 250 / 500 档位 + 自定义） */
-@OptIn(ExperimentalLayoutApi::class)
+/** 二级面板：节目列表分段大小 N（50 / 100 / 250 / 500 固定档位一行展示） */
 @Composable
 private fun RangeSettingsSheet(
     preferences: PlaybackPreferences,
     onSetPlaylistRangeSize: (Int) -> Unit,
-    onRequestCustom: () -> Unit,
     onDone: () -> Unit
 ) {
     PlayerSettingSheet(
         title = "节目列表分段",
-        description = "详情页与多选下载按每 N 集分段（1–N、N+1–2N…），支持自定义",
+        description = "详情页与多选下载按每 N 集分段（1–N、N+1–2N…）",
         onDone = onDone
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ChipsSettingRow(
-                label = "每段集数 N",
-                options = RANGE_SIZE_OPTIONS,
-                selected = preferences.playlistRangeSize,
-                unit = " 集",
-                onSelect = onSetPlaylistRangeSize
-            )
-            FilledTonalButton(
-                onClick = onRequestCustom,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "每段集数 N",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(Modifier.size(8.dp))
-                Text("自定义每段集数（5–500）")
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompositionLocalProvider(
+                        LocalMinimumInteractiveComponentSize provides 32.dp
+                    ) {
+                        RANGE_SIZE_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = option == preferences.playlistRangeSize,
+                                onClick = { onSetPlaylistRangeSize(option) },
+                                label = {
+                                    Text(
+                                        text = "${option}集",
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            )
+                        }
+                    }
+                }
             }
             Surface(
                 shape = MaterialTheme.shapes.medium,
