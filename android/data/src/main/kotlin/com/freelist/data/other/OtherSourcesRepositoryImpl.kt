@@ -73,21 +73,22 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         }
 
     override suspend fun addFeed(url: String): Result<RssFeed> = withContext(Dispatchers.IO) {
+        val cleaned = shareLinkResolver.extractFirstUrl(url) ?: url.trim()
         val target = try {
-            shareLinkResolver.resolveOrNull(url)
+            shareLinkResolver.resolveOrNull(cleaned)
         } catch (t: Throwable) {
-            return@withContext Result.Failure(AppError.Remote("分享链接转换失败：${t.message ?: "网络异常"}"))
+            return@withContext Result.Failure(AppError.Remote("分享链接转换失败：${friendlyFetchError(t)}"))
         }
-        addFeedInternal(target?.url ?: url, pluginName = null)
+        addFeedInternal(target?.url ?: cleaned, pluginName = null)
     }
 
     private suspend fun addFeedInternal(url: String, pluginName: String?): Result<RssFeed> = withContext(Dispatchers.IO) {
         val normalized = normalizeUrl(url)
         if (normalized == null) return@withContext Result.Failure(AppError.Remote("请输入有效的 RSS / Atom 或分享链接"))
         try {
-            val parsed = if (normalized.startsWith(ShareLinkResolver.XYZ_SCHEME)) {
+            val parsed = if (normalized.startsWith(ShareLinkResolver.XYZ_SCHEME) || normalized.startsWith(ShareLinkResolver.NCM_SCHEME)) {
                 FeedParser.parse(shareLinkResolver.buildSyntheticRssXml(normalized))
-                    ?: throw IllegalStateException("小宇宙播客暂未返回公开可订阅的单集")
+                    ?: throw IllegalStateException("暂未从该播客来源获取到公开可订阅的单集")
             } else {
                 fetchAndParse(normalized, allowDiscovery = true)
             }
@@ -123,7 +124,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
             if (items.isNotEmpty()) rssDao.upsertItems(items)
             Result.Success(entity.toDomain(itemCount = items.size))
         } catch (t: Throwable) {
-            Result.Failure(AppError.Remote("抓取订阅源失败：${t.message ?: "网络异常"}"))
+            Result.Failure(AppError.Remote(friendlyFetchError(t)))
         }
     }
 
@@ -450,12 +451,29 @@ class OtherSourcesRepositoryImpl @Inject constructor(
 
     private fun normalizeUrl(raw: String): String? {
         var url = raw.trim()
-        if (url.startsWith(ShareLinkResolver.XYZ_SCHEME)) return url
+        if (url.startsWith(ShareLinkResolver.XYZ_SCHEME) || url.startsWith(ShareLinkResolver.NCM_SCHEME)) return url
         if (url.isEmpty()) return null
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
             url = "https://$url"
         }
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        val authority = parsed.host
+        // 防止非 URL 中文文本被 IDN 转成乱码域名后发起 DNS 查询
+        if (parsed.host.startsWith("xn--") && !url.lowercase().contains("xn--")) {
+            val rawAuthority = url.substringAfter("://").substringBefore("/").substringBefore(":")
+            if (!rawAuthority.all { it.code < 128 }) return null
+        }
+        if (authority.isBlank() || !authority.contains('.')) return null
         return url
+    }
+
+    private fun friendlyFetchError(t: Throwable): String {
+        return when (t) {
+            is java.net.UnknownHostException -> "无法找到该订阅网址（域名解析失败），请检查链接是否完整或网络是否正常"
+            is java.net.SocketTimeoutException -> "连接订阅源超时，请检查网络后重试"
+            is javax.net.ssl.SSLException -> "订阅源 HTTPS 证书校验失败"
+            else -> t.message?.takeIf { it.isNotBlank() } ?: "网络异常，请稍后重试"
+        }
     }
 
     private fun stableItemId(feedId: String, guid: String?, audioUrl: String?, link: String?, title: String, index: Int): String {

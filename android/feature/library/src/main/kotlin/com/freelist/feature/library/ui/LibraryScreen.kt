@@ -479,9 +479,9 @@ private fun LibraryTabRow(
                     text = tab.label(),
                     // 选中态 24sp 加粗突出，未选中 14sp
                     style = if (selected) {
-                        MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 30.sp)
+                        MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 28.sp)
                     } else {
-                        MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 30.sp)
+                        MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 28.sp)
                     },
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -490,7 +490,7 @@ private fun LibraryTabRow(
                     modifier = Modifier
                         .alignByBaseline()
                         .clickable { onSelect(tab) }
-                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
                 )
             }
         }
@@ -533,7 +533,7 @@ private fun ShelfContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

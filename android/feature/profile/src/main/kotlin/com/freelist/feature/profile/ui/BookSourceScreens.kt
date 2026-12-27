@@ -582,7 +582,7 @@ internal fun RssSubscriptionScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "支持小宇宙 / Apple 播客分享链接（含带文字的分享口令）、网页 RSS 自动发现与 OPML 导入",
+                            text = "支持小宇宙、网易云播客、Apple 播客分享链接与 RSS 地址",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -591,8 +591,8 @@ internal fun RssSubscriptionScreen(
                             onValueChange = { rssUrl = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text("RSS 链接 / 播客分享链接") },
-                            placeholder = { Text("粘贴小宇宙、Apple 播客分享链接或 RSS 地址") },
+                            label = { Text("播客分享链接 / RSS", maxLines = 1) },
+                            placeholder = { Text("粘贴分享链接或 RSS 地址", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -622,7 +622,7 @@ internal fun RssSubscriptionScreen(
             item {
                 SettingsSectionHeader(
                     title = "已订阅内容源（${state.feeds.size}）",
-                    subtitle = "可直接粘贴小宇宙播客/单集分享链接（优先匹配官方完整 RSS，无官方源时收录最新公开单集）、Apple 播客分享链接或 RSS 链接。"
+                    subtitle = "粘贴分享链接（含带文字的口令）即可订阅：小宇宙无官方 RSS 时收录最新公开单集；网易云分享单曲时收录其所属电台最新 50 集。"
                 )
             }
 

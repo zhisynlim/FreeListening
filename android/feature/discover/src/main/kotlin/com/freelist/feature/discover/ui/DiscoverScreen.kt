@@ -239,47 +239,53 @@ private fun DiscoverListView(
             }
         }
 
-        if (state.sourcePlatform == SourcePlatform.BUILTIN && !showingSearch) {
+        val showBuiltinFilter = state.sourcePlatform == SourcePlatform.BUILTIN && !showingSearch
+        val showCategoryFilter = categories.isNotEmpty()
+        if (showBuiltinFilter || showCategoryFilter) {
             item {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        BUILTIN_FILTER_ALL to "全部",
-                        BUILTIN_FILTER_XIMALAYA to "喜马拉雅",
-                        BUILTIN_FILTER_BILIBILI to "哔哩哔哩"
-                    ).forEach { (key, label) ->
-                        CategoryChip(
-                            label = label,
-                            selected = state.builtinFilter == key,
-                            onClick = {
-                                category = ""
-                                viewModel.setBuiltinFilter(key)
+                    if (showBuiltinFilter) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                BUILTIN_FILTER_ALL to "全部",
+                                BUILTIN_FILTER_XIMALAYA to "喜马拉雅",
+                                BUILTIN_FILTER_BILIBILI to "哔哩哔哩"
+                            ).forEach { (key, label) ->
+                                CategoryChip(
+                                    label = label,
+                                    selected = state.builtinFilter == key,
+                                    onClick = {
+                                        category = ""
+                                        viewModel.setBuiltinFilter(key)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
-                }
-            }
-        }
-
-        if (categories.isNotEmpty()) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
-                        CategoryChip(
-                            label = "全部",
-                            selected = category.isBlank(),
-                            onClick = { category = "" }
-                        )
-                    }
-                    categories.forEach { c ->
-                        item {
-                            CategoryChip(
-                                label = c,
-                                selected = category == c,
-                                onClick = { category = if (category == c) "" else c }
-                            )
+                    if (showCategoryFilter) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            item {
+                                CategoryChip(
+                                    label = "全部",
+                                    selected = category.isBlank(),
+                                    onClick = { category = "" }
+                                )
+                            }
+                            categories.forEach { c ->
+                                item {
+                                    CategoryChip(
+                                        label = c,
+                                        selected = category == c,
+                                        onClick = { category = if (category == c) "" else c }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

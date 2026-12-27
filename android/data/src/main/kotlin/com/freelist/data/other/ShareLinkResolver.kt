@@ -2,10 +2,13 @@ package com.freelist.data.other
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.Instant
 
 /**
  * 把播客分享链接解析为可直接订阅的 RSS 地址：
@@ -19,13 +22,15 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
 
     companion object {
         const val XYZ_SCHEME = "xyzrss://"
+        const val NCM_SCHEME = "ncmrss://"
         private const val XYZ_SITE = "https://www.xiaoyuzhoufm.com"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val NEXT_DATA_RE = Regex(
             "(?s)<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>"
         )
-        private val URL_IN_TEXT_RE = Regex("https?://[^\\s<>\"'，。！？、；：）\\]】」』]+", RegexOption.IGNORE_CASE)
+        private val URL_IN_TEXT_RE = Regex("""https?://[^\s<>"'，。！？、；：（）()\[\]【】「」『』]+""", RegexOption.IGNORE_CASE)
+        private val BARE_SHARE_URL_RE = Regex("""(?:(?:[a-z0-9-]+\.)?163cn\.tv|xyzfm\.link|www\.xiaoyuzhoufm\.com|music\.163\.com|y\.music\.163\.com)/[^\s<>"'，。！？、；：（）()\[\]【】「」『』]+""", RegexOption.IGNORE_CASE)
         private val XYZ_PODCAST_RE = Regex("xiaoyuzhoufm\\.com/podcast/([A-Za-z0-9]{20,24})", RegexOption.IGNORE_CASE)
         private val XYZ_EPISODE_RE = Regex("xiaoyuzhoufm\\.com/episode/([A-Za-z0-9]{20,24})", RegexOption.IGNORE_CASE)
         private val APPLE_ID_RE = Regex("(?:[?&]i=|/id)(\\d{5,})", RegexOption.IGNORE_CASE)
@@ -35,16 +40,23 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
     fun extractFirstUrl(raw: String): String? {
         val trimmed = raw.trim().trim('<', '>', '"', '\'')
         if (trimmed.isEmpty()) return null
-        val match = URL_IN_TEXT_RE.find(trimmed)?.value
-            ?: return trimmed.takeIf { !it.contains(" ") && !it.contains("　") }
-        return match.trimEnd('.', ',', ';', ':', '!', '?', '。', '，')
+        if (trimmed.startsWith(XYZ_SCHEME) || trimmed.startsWith(NCM_SCHEME)) return trimmed
+        val httpUrl = URL_IN_TEXT_RE.find(trimmed)?.value?.trimEnd('.', ',', ';', ':', '!', '?', '。', '，')
+        if (!httpUrl.isNullOrBlank()) return httpUrl
+        val bare = BARE_SHARE_URL_RE.find(trimmed)?.value?.trimEnd('.', ',', ';', ':', '!', '?', '。', '，')
+        if (!bare.isNullOrBlank()) return "https://$bare"
+        // 没有提取到明确链接时，仅当整段本身就是无空白、纯 ASCII 的域名/地址才当作地址，避免把中文口令拼成非法域名
+        return trimmed.takeIf { !it.any(Char::isWhitespace) && it.all { ch -> ch.code < 128 } }
     }
 
     /** 识别已知分享链接并转换为 RSS 目标；非分享链接返回 null 走普通 RSS 抓取 */
     suspend fun resolveOrNull(rawInput: String): ResolvedTarget? = withContext(Dispatchers.IO) {
         val url = extractFirstUrl(rawInput) ?: return@withContext null
         when {
-            url.startsWith(XYZ_SCHEME) -> ResolvedTarget(url, isSynthetic = true)
+            url.startsWith(XYZ_SCHEME) || url.startsWith(NCM_SCHEME) -> ResolvedTarget(url, isSynthetic = true)
+            url.contains("163cn.tv", ignoreCase = true) || url.contains("music.163.com", ignoreCase = true) -> {
+                ResolvedTarget(resolveNetEaseRssUrl(url), isSynthetic = true)
+            }
             url.contains("xiaoyuzhoufm.com", ignoreCase = true) || url.contains("xyzfm.link", ignoreCase = true) -> {
                 val pid = resolveXiaoyuzhouPid(url)
                 val pod = loadXiaoyuzhouPodcast(pid)
@@ -69,6 +81,9 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
 
     /** 根据 xyzrss://<pid> 伪链接实时重新生成最新公开单集的 RSS XML */
     suspend fun buildSyntheticRssXml(feedUrl: String): String = withContext(Dispatchers.IO) {
+        if (feedUrl.startsWith(NCM_SCHEME)) {
+            return@withContext renderNetEaseRss(feedUrl)
+        }
         val pid = feedUrl.removePrefix(XYZ_SCHEME).trim()
         require(pid.matches(Regex("[A-Za-z0-9]{20,24}"))) { "无效的小宇宙播客标识" }
         renderXiaoyuzhouRss(loadXiaoyuzhouPodcast(pid))
@@ -224,6 +239,175 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
         }
         sb.append("</channel>\n</rss>")
         return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- 网易云音乐播客/电台
+
+    private fun resolveNetEaseRssUrl(initialUrl: String): String {
+        var url = initialUrl
+        val (_, finalUrl, body) = httpGet(url, maxRetries = 1)
+        val combined = "$url\n$finalUrl\n$body"
+
+        fun extractTypedId(type: String): String? {
+            val re = Regex("""/$type\b[^#]*?[?&]id=(\d+)""", RegexOption.IGNORE_CASE)
+            re.find(combined)?.groupValues?.get(1)?.let { return it }
+            // 兼容 hash 路由如 music.163.com/#/program?id=123
+            val hashRe = Regex("""#/$type\?id=(\d+)""", RegexOption.IGNORE_CASE)
+            hashRe.find(combined)?.groupValues?.get(1)?.let { return it }
+            // 有些分享跳转链接参数直接为 programId / djRadioId / songId
+            val key = if (type == "djradio") "djRadioId" else "${type}Id"
+            Regex("""[?&]$key=(\d+)""", RegexOption.IGNORE_CASE).find(combined)?.groupValues?.get(1)?.let { return it }
+            return null
+        }
+
+        extractTypedId("program")?.let { programId ->
+            val detail = JSONObject(httpGet(
+                "https://music.163.com/api/dj/program/detail?id=$programId", maxRetries = 1
+            ).first)
+            val program = detail.optJSONObject("program")
+                ?: throw IllegalStateException("未找到该网易云节目，可能已下架")
+            val radioId = program.optJSONObject("radio")?.optString("id")
+            if (!radioId.isNullOrBlank() && radioId != "0") {
+                return NCM_SCHEME + radioId
+            }
+            // 电台信息缺失时退化为单曲订阅，保证声音仍可听
+            val songId = program.optJSONObject("mainSong")?.optString("id")
+            if (!songId.isNullOrBlank()) return "${NCM_SCHEME}song/$songId"
+            throw IllegalStateException("该节目未关联到网易云电台")
+        }
+
+        extractTypedId("djradio")?.let { return NCM_SCHEME + it }
+
+        extractTypedId("song")?.let { return "${NCM_SCHEME}song/$it" }
+
+        throw IllegalStateException("未识别到网易云播客/电台链接，请复制节目或电台的分享链接")
+    }
+
+    private fun renderNetEaseRss(ncmUrl: String): String {
+        if (ncmUrl.startsWith("${NCM_SCHEME}song/")) {
+            val songId = ncmUrl.removePrefix("${NCM_SCHEME}song/").trim()
+            val body = ncmGet("https://music.163.com/api/song/detail/?id=$songId&ids=%5B$songId%5D")
+            val song = JSONObject(body).optJSONArray("songs")?.optJSONObject(0)
+                ?: throw IllegalStateException("未获取到该网易云声音信息")
+            val name = song.optString("name").ifBlank { "网易云音乐声音" }
+            val artist = song.optJSONArray("artists")?.optJSONObject(0)?.optString("name").orEmpty()
+            val cover = song.optJSONObject("album")?.optString("picUrl").orEmpty()
+            val durSec = (song.optLong("duration", 0L) / 1000L).coerceAtLeast(0L)
+            val audio = "https://music.163.com/song/media/outer/url?id=$songId.mp3"
+            val link = "https://music.163.com/song?id=$songId"
+            return buildString {
+                append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+                append("<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n<channel>\n")
+                append("<title>").append(xmlEscape(name)).append("</title>\n")
+                append("<link>").append(xmlEscape(link)).append("</link>\n")
+                append("<description>").append(cdata("网易云音乐声音：$name")).append("</description>\n")
+                if (cover.isNotBlank()) append("<itunes:image href=\"").append(xmlEscape(cover)).append("\"/>\n")
+                append("<itunes:author>").append(xmlEscape(artist.ifBlank { "网易云音乐" })).append("</itunes:author>\n")
+                append("<item><title>").append(xmlEscape(name)).append("</title>")
+                append("<link>").append(xmlEscape(link)).append("</link>")
+                append("<guid isPermaLink=\"false\">ncm_song_").append(songId).append("</guid>")
+                append("<enclosure url=\"").append(xmlEscape(audio)).append("\" length=\"0\" type=\"audio/mpeg\"/>")
+                if (durSec > 0) append("<itunes:duration>").append(durSec).append("</itunes:duration>")
+                append("</item>\n</channel>\n</rss>")
+            }
+        }
+
+        val radioId = ncmUrl.removePrefix(NCM_SCHEME).trim()
+        require(radioId.all { it.isDigit() }) { "无效的网易云电台标识" }
+        val radioBody = ncmGet("https://music.163.com/api/djradio/get?id=$radioId")
+        val radio = JSONObject(radioBody).optJSONObject("djRadio")
+            ?: throw IllegalStateException("未获取到网易云电台信息")
+        val title = radio.optString("name").ifBlank { "网易云播客" }
+        val cover = radio.optString("picUrl").ifBlank { radio.optString("picImg") }
+        val desc = radio.optString("desc").ifBlank { radio.optString("briefDesc") }.ifBlank { title }
+        val djName = radio.optJSONObject("dj")?.optString("nickname").orEmpty()
+        val link = "https://music.163.com/djradio?id=$radioId"
+
+        // 单页拉取最新 50 集（避免高频分页触发网易云 406 限频）
+        val programsBody = ncmGet(
+            "https://music.163.com/api/dj/program/byradio",
+            FormBody.Builder().add("radioId", radioId).add("limit", "50").add("offset", "0").build()
+        )
+        val programs = JSONObject(programsBody).optJSONArray("programs")
+            ?: throw IllegalStateException("未获取到该电台的节目列表")
+
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        sb.append("<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n<channel>\n")
+        sb.append("<title>").append(xmlEscape(title)).append("</title>\n")
+        sb.append("<link>").append(xmlEscape(link)).append("</link>\n")
+        sb.append("<description>").append(cdata(desc)).append("</description>\n")
+        sb.append("<language>zh-cn</language>\n")
+        if (cover.isNotBlank()) {
+            sb.append("<itunes:image href=\"").append(xmlEscape(cover)).append("\"/>\n")
+        }
+        sb.append("<itunes:author>").append(xmlEscape(djName.ifBlank { title })).append("</itunes:author>\n")
+
+        var count = 0
+        for (i in 0 until programs.length()) {
+            val p = programs.optJSONObject(i) ?: continue
+            val songId = p.optJSONObject("mainSong")?.optString("id")?.takeIf { it.isNotBlank() && it != "0" }
+                ?: p.optString("mainTrackId").takeIf { it.isNotBlank() && it != "0" }
+                ?: continue
+            val pid = p.optString("id").ifBlank { songId }
+            val epTitle = p.optString("name").ifBlank { "第 ${count + 1} 集" }
+            val createTime = p.optLong("createTime", 0L)
+            val pubDate = if (createTime > 0) Instant.ofEpochMilli(createTime).toString() else ""
+            val durSec = (p.optLong("duration", 0L) / 1000L).coerceAtLeast(0L)
+            val epDesc = p.optString("description").ifBlank { p.optString("programDesc") }.ifBlank { epTitle }
+            val epCover = p.optString("coverUrl").ifBlank { cover }
+            val audio = "https://music.163.com/song/media/outer/url?id=$songId.mp3"
+
+            sb.append("<item>")
+            sb.append("<title>").append(xmlEscape(epTitle)).append("</title>")
+            sb.append("<link>").append(xmlEscape("https://music.163.com/program?id=$pid")).append("</link>")
+            sb.append("<guid isPermaLink=\"false\">ncm_").append(pid).append("</guid>")
+            if (pubDate.isNotBlank()) sb.append("<pubDate>").append(pubDate).append("</pubDate>")
+            sb.append("<description>").append(cdata(epDesc)).append("</description>")
+            sb.append("<enclosure url=\"").append(xmlEscape(audio)).append("\" length=\"0\" type=\"audio/mpeg\"/>")
+            if (durSec > 0) sb.append("<itunes:duration>").append(durSec).append("</itunes:duration>")
+            if (epCover.isNotBlank()) sb.append("<itunes:image href=\"").append(xmlEscape(epCover)).append("\"/>")
+            sb.append("</item>\n")
+            count++
+        }
+        if (count == 0) throw IllegalStateException("该网易云电台暂无可订阅的公开声音")
+        sb.append("</channel>\n</rss>")
+        return sb.toString()
+    }
+
+    private fun ncmGet(url: String, form: FormBody? = null): String {
+        var lastErr: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("Referer", "https://music.163.com/")
+                    .header("Accept", "application/json,text/plain,*/*")
+                    .header("Accept-Language", "zh-CN,zh;q=0.9")
+                if (form != null) builder.post(form) else builder.get()
+                val clientTimed = client.newBuilder()
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                    .callTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+                clientTimed.newCall(builder.build()).execute().use { response ->
+                    if (!response.isSuccessful) throw IllegalStateException("网易云接口 HTTP ${response.code}")
+                    val text = response.body?.string().orEmpty()
+                    val code = runCatching { JSONObject(text).optInt("code", 200) }.getOrDefault(200)
+                    if (code == 406) {
+                        lastErr = IllegalStateException("网易云接口请求较频繁，请稍后重试")
+                        Thread.sleep(1500L * (attempt + 1))
+                        return@repeat
+                    }
+                    return text
+                }
+            } catch (e: Exception) {
+                lastErr = e
+                if (attempt < 2) Thread.sleep(800L)
+            }
+        }
+        throw lastErr ?: IllegalStateException("网易云接口请求失败")
     }
 
     // ---------------------------------------------------------------- Apple 播客
