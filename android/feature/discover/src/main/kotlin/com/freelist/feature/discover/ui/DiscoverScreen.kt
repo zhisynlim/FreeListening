@@ -340,8 +340,7 @@ private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) 
             selected = selected,
             onClick = onClick,
             label = { Text(label, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1) },
-            modifier = Modifier.height(32.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            modifier = Modifier.height(32.dp)
         )
     }
 }
