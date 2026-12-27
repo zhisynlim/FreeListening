@@ -582,7 +582,7 @@ internal fun RssSubscriptionScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "支持小宇宙、网易云播客、Apple 播客分享链接与 RSS 地址",
+                            text = "支持小宇宙、网易云、喜马拉雅、荔枝、Apple 播客分享链接与 RSS",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -622,7 +622,7 @@ internal fun RssSubscriptionScreen(
             item {
                 SettingsSectionHeader(
                     title = "已订阅内容源（${state.feeds.size}）",
-                    subtitle = "粘贴分享链接（含带文字的口令）即可订阅：小宇宙无官方 RSS 时收录最新公开单集；网易云分享单曲时收录其所属电台最新 50 集。"
+                    subtitle = "直接粘贴分享链接（含带文字的口令）：优先匹配官方完整 RSS；小宇宙、网易云或荔枝无官方源时收录最新公开单集。"
                 )
             }
 

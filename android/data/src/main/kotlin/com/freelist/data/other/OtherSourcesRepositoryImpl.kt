@@ -79,14 +79,38 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         } catch (t: Throwable) {
             return@withContext Result.Failure(AppError.Remote("分享链接转换失败：${friendlyFetchError(t)}"))
         }
-        addFeedInternal(target?.url ?: cleaned, pluginName = null)
+        val first = addFeedInternal(target?.url ?: cleaned, pluginName = null)
+        if (first is Result.Success) return@withContext first
+
+        // 普通网页/番茄等未直接转出 RSS 时：1) 按作品名检索公开 RSS；2) 网页 og:audio 单集
+        val isFanqie = shareLinkResolver.isFanqieHostUrl(cleaned) || shareLinkResolver.isFanqieHostUrl(url)
+        val titleCandidates = mutableListOf<String>()
+        shareLinkResolver.extractTitleFromText(url)?.let { titleCandidates.add(it) }
+        shareLinkResolver.extractTitleFromText(cleaned)?.let { titleCandidates.add(it) }
+        if (cleaned.startsWith("http")) {
+            shareLinkResolver.extractPageTitle(cleaned)?.let { titleCandidates.add(it) }
+        }
+        if (titleCandidates.isNotEmpty()) {
+            val matchedFeed = runCatching { shareLinkResolver.findPublicRssByTitle(titleCandidates) }.getOrNull()
+            if (!matchedFeed.isNullOrBlank()) {
+                val matched = addFeedInternal(matchedFeed, pluginName = null)
+                if (matched is Result.Success) return@withContext matched
+            }
+        }
+
+        if (isFanqie) {
+            return@withContext Result.Failure(AppError.Remote("番茄听书/番茄畅听的音频为平台加密流，不对外开放 RSS；也未检索到该作品在其他平台的同名公开播客源，暂无法订阅"))
+        }
+        first
     }
 
-    private suspend fun addFeedInternal(url: String, pluginName: String?): Result<RssFeed> = withContext(Dispatchers.IO) {
+    private suspend fun addFeedInternal(url: String, pluginName: String?, preParsed: FeedParser.ParsedFeed? = null): Result<RssFeed> = withContext(Dispatchers.IO) {
         val normalized = normalizeUrl(url)
         if (normalized == null) return@withContext Result.Failure(AppError.Remote("请输入有效的 RSS / Atom 或分享链接"))
         try {
-            val parsed = if (normalized.startsWith(ShareLinkResolver.XYZ_SCHEME) || normalized.startsWith(ShareLinkResolver.NCM_SCHEME)) {
+            val parsed = if (preParsed != null) {
+                preParsed
+            } else if (normalized.startsWith(ShareLinkResolver.XYZ_SCHEME) || normalized.startsWith(ShareLinkResolver.NCM_SCHEME) || normalized.startsWith(ShareLinkResolver.LIZHI_SCHEME)) {
                 FeedParser.parse(shareLinkResolver.buildSyntheticRssXml(normalized))
                     ?: throw IllegalStateException("暂未从该播客来源获取到公开可订阅的单集")
             } else {
@@ -391,7 +415,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private fun fetchAndParse(url: String, allowDiscovery: Boolean = false): FeedParser.ParsedFeed {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) FreeListening RSS Reader")
+            .header("User-Agent", if (url.contains("lizhi.fm")) "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" else "Mozilla/5.0 (Linux; Android 14) FreeListening RSS Reader")
             .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
             .get()
             .build()
@@ -407,7 +431,12 @@ class OtherSourcesRepositoryImpl @Inject constructor(
                     }
                 }
             }
-            throw IllegalStateException("未解析到播客单集；如果是小宇宙或 Apple 播客分享链接，请直接粘贴完整链接")
+            val ogXml = runCatching { shareLinkResolver.buildOgAudioRss(url, body) }.getOrNull()
+            if (ogXml != null) {
+                val ogParsed = runCatching { FeedParser.parse(ogXml) }.getOrNull()
+                if (ogParsed != null && ogParsed.items.isNotEmpty()) return ogParsed
+            }
+            throw IllegalStateException("未解析到播客单集，请确认粘贴的是完整的播客分享链接或 RSS 地址")
         }
     }
 
@@ -451,7 +480,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
 
     private fun normalizeUrl(raw: String): String? {
         var url = raw.trim()
-        if (url.startsWith(ShareLinkResolver.XYZ_SCHEME) || url.startsWith(ShareLinkResolver.NCM_SCHEME)) return url
+        if (url.startsWith(ShareLinkResolver.XYZ_SCHEME) || url.startsWith(ShareLinkResolver.NCM_SCHEME) || url.startsWith(ShareLinkResolver.LIZHI_SCHEME)) return url
         if (url.isEmpty()) return null
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
             url = "https://$url"

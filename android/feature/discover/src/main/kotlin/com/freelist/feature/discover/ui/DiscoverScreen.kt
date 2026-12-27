@@ -245,7 +245,7 @@ private fun DiscoverListView(
             item {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (showBuiltinFilter) {
                         Row(
@@ -331,12 +331,19 @@ private fun DiscoverListView(
 }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun CategoryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, fontSize = 14.sp, maxLines = 1) }
-    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 32.dp
+    ) {
+        FilterChip(
+            selected = selected,
+            onClick = onClick,
+            label = { Text(label, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1) },
+            modifier = Modifier.height(32.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        )
+    }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)

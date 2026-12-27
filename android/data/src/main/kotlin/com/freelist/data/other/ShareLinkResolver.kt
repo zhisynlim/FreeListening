@@ -6,6 +6,7 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
@@ -23,6 +24,7 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
     companion object {
         const val XYZ_SCHEME = "xyzrss://"
         const val NCM_SCHEME = "ncmrss://"
+        const val LIZHI_SCHEME = "lizhirss://"
         private const val XYZ_SITE = "https://www.xiaoyuzhoufm.com"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -30,7 +32,7 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
             "(?s)<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>"
         )
         private val URL_IN_TEXT_RE = Regex("""https?://[^\s<>"'，。！？、；：（）()\[\]【】「」『』]+""", RegexOption.IGNORE_CASE)
-        private val BARE_SHARE_URL_RE = Regex("""(?:(?:[a-z0-9-]+\.)?163cn\.tv|xyzfm\.link|www\.xiaoyuzhoufm\.com|music\.163\.com|y\.music\.163\.com)/[^\s<>"'，。！？、；：（）()\[\]【】「」『』]+""", RegexOption.IGNORE_CASE)
+        private val BARE_SHARE_URL_RE = Regex("""(?:(?:[a-z0-9-]+\.)*163cn\.tv|(?:[a-z0-9-]+\.)*novelfm\.com|(?:[a-z0-9-]+\.)*changdunovel\.com|xyzfm\.link|(?:[a-z0-9-]+\.)*xiaoyuzhoufm\.com|(?:[a-z0-9-]+\.)*lizhi\.fm|(?:[a-z0-9-]+\.)*ximalaya\.com|xima\.tv|music\.163\.com|y\.music\.163\.com)/[^\s<>"'，。！？、；：（）()\[\]【】「」『』]+""", RegexOption.IGNORE_CASE)
         private val XYZ_PODCAST_RE = Regex("xiaoyuzhoufm\\.com/podcast/([A-Za-z0-9]{20,24})", RegexOption.IGNORE_CASE)
         private val XYZ_EPISODE_RE = Regex("xiaoyuzhoufm\\.com/episode/([A-Za-z0-9]{20,24})", RegexOption.IGNORE_CASE)
         private val APPLE_ID_RE = Regex("(?:[?&]i=|/id)(\\d{5,})", RegexOption.IGNORE_CASE)
@@ -40,7 +42,7 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
     fun extractFirstUrl(raw: String): String? {
         val trimmed = raw.trim().trim('<', '>', '"', '\'')
         if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith(XYZ_SCHEME) || trimmed.startsWith(NCM_SCHEME)) return trimmed
+        if (trimmed.startsWith(XYZ_SCHEME) || trimmed.startsWith(NCM_SCHEME) || trimmed.startsWith(LIZHI_SCHEME)) return trimmed
         val httpUrl = URL_IN_TEXT_RE.find(trimmed)?.value?.trimEnd('.', ',', ';', ':', '!', '?', '。', '，')
         if (!httpUrl.isNullOrBlank()) return httpUrl
         val bare = BARE_SHARE_URL_RE.find(trimmed)?.value?.trimEnd('.', ',', ';', ':', '!', '?', '。', '，')
@@ -53,7 +55,11 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
     suspend fun resolveOrNull(rawInput: String): ResolvedTarget? = withContext(Dispatchers.IO) {
         val url = extractFirstUrl(rawInput) ?: return@withContext null
         when {
-            url.startsWith(XYZ_SCHEME) || url.startsWith(NCM_SCHEME) -> ResolvedTarget(url, isSynthetic = true)
+            url.startsWith(XYZ_SCHEME) || url.startsWith(NCM_SCHEME) || url.startsWith(LIZHI_SCHEME) -> ResolvedTarget(url, isSynthetic = true)
+            url.contains("lizhi.fm", ignoreCase = true) -> resolveLizhiTarget(url)
+            url.contains("ximalaya.com", ignoreCase = true) || url.contains("xima.tv", ignoreCase = true) -> {
+                ResolvedTarget(resolveXimalayaRssUrl(url), isSynthetic = false)
+            }
             url.contains("163cn.tv", ignoreCase = true) || url.contains("music.163.com", ignoreCase = true) -> {
                 ResolvedTarget(resolveNetEaseRssUrl(url), isSynthetic = true)
             }
@@ -83,6 +89,9 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
     suspend fun buildSyntheticRssXml(feedUrl: String): String = withContext(Dispatchers.IO) {
         if (feedUrl.startsWith(NCM_SCHEME)) {
             return@withContext renderNetEaseRss(feedUrl)
+        }
+        if (feedUrl.startsWith(LIZHI_SCHEME)) {
+            return@withContext renderLizhiRss(feedUrl.removePrefix(LIZHI_SCHEME).trim())
         }
         val pid = feedUrl.removePrefix(XYZ_SCHEME).trim()
         require(pid.matches(Regex("[A-Za-z0-9]{20,24}"))) { "无效的小宇宙播客标识" }
@@ -408,6 +417,236 @@ internal class ShareLinkResolver(private val client: OkHttpClient) {
             }
         }
         throw lastErr ?: IllegalStateException("网易云接口请求失败")
+    }
+
+    // ---------------------------------------------------------------- 喜马拉雅
+
+    private fun resolveXimalayaRssUrl(initialUrl: String): String {
+        var text = initialUrl
+        if (text.contains("xima.tv", ignoreCase = true) || !Regex("""/(?:album|sound)/\d+""").containsMatchIn(text)) {
+            val resp = runCatching { httpGet(text, maxRetries = 1) }.getOrNull()
+            if (resp != null) text = resp.second + "\n" + resp.first
+        }
+        val albumId = Regex("""/album/(\d+)""").find(text)?.groupValues?.get(1)
+            ?: Regex("""[?&]albumId=(\d+)""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+        if (albumId != null) {
+            return "https://www.ximalaya.com/album/$albumId.xml"
+        }
+        val trackId = Regex("""/sound/(\d+)""").find(text)?.groupValues?.get(1)
+            ?: Regex("""[?&](?:trackId|soundId)=(\d+)""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+        if (trackId != null) {
+            val body = httpGet("https://www.ximalaya.com/revision/track/simple?trackId=$trackId", maxRetries = 1).first
+            val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+            val foundAlbum = data?.optJSONObject("albumInfo")?.optLong("albumId", 0L) ?: 0L
+            if (foundAlbum > 0L) return "https://www.ximalaya.com/album/$foundAlbum.xml"
+        }
+        throw IllegalStateException("未识别到喜马拉雅专辑或声音 ID，请复制完整分享链接")
+    }
+
+    // ---------------------------------------------------------------- 荔枝 FM
+
+    private fun lizhiMobileGet(url: String): String {
+        val mobileUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.0 Mobile/15E148 Safari/604.1"
+        val req = Request.Builder().url(url).header("User-Agent", mobileUa).header("Referer", "https://m.lizhi.fm").get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("荔枝接口 HTTP ${resp.code}")
+            return resp.body?.string().orEmpty()
+        }
+    }
+
+    private fun fetchLizhiUserVoices(userId: String): Pair<JSONObject, JSONArray> {
+        val body = lizhiMobileGet("https://m.lizhi.fm/vodapi/user/$userId?pageNo=1&pageSize=50")
+        val root = JSONObject(body)
+        val arr = root.optJSONArray("data") ?: throw IllegalStateException("未获取到荔枝电台声音列表")
+        val first = arr.optJSONObject(0)?.optJSONObject("userInfo")
+        return (first ?: JSONObject()) to arr
+    }
+
+    private fun resolveLizhiTarget(initialUrl: String): ResolvedTarget {
+        var text = initialUrl
+        // 非标准路径时才做跳转解析（荔枝旧网页直接打开可能返回 404，不能依赖网页响应）
+        if (!Regex("""/(?:voice/\d+|user/\d+|band/\d+|\d+/\d+)""").containsMatchIn(text)) {
+            val resp = runCatching { httpGet(text, maxRetries = 1) }.getOrNull()
+            if (resp != null) text = resp.second + "\n" + resp.first
+        }
+        var bandId = Regex("""[?&]band=(\d+)""").find(text)?.groupValues?.get(1)
+            ?: Regex("""/band/(\d+)""").find(text)?.groupValues?.get(1)
+        val pairMatch = Regex("""/(\d{2,})/(\d{6,})""").find(text)
+        if (bandId == null && pairMatch != null) bandId = pairMatch.groupValues[1]
+        var userId = Regex("""/user/(\d+)""").find(text)?.groupValues?.get(1)
+        val voiceId = Regex("""/voice/(\d+)""").find(text)?.groupValues?.get(1)
+            ?: pairMatch?.groupValues?.get(2)
+
+        if (voiceId != null && (userId == null || bandId == null)) {
+            runCatching {
+                val body = lizhiMobileGet("https://m.lizhi.fm/vodapi/voice/info/$voiceId")
+                val uv = JSONObject(body).optJSONObject("data")?.optJSONObject("userVoice")
+                val ui = uv?.optJSONObject("userInfo")
+                if (ui != null) {
+                    if (bandId == null) bandId = ui.optString("band").takeIf { it.isNotBlank() && it != "0" }
+                    if (userId == null) userId = ui.optString("userId").takeIf { it.isNotBlank() }
+                }
+            }
+        }
+
+        if (bandId == null && userId != null) {
+            val cached = runCatching { fetchLizhiUserVoices(userId) }.getOrNull()
+            val ui = cached?.first
+            ui?.optString("band")?.takeIf { it.isNotBlank() && it != "0" }?.let { bandId = it }
+        }
+
+        // 1. 优先官方完整 RSS
+        val bId = bandId
+        if (bId != null) {
+            val official = "https://rss.lizhi.fm/rss/$bId.xml"
+            val ok = runCatching {
+                val xml = httpGet(official, maxRetries = 0).first
+                FeedParser.parse(xml)?.items?.isNotEmpty() == true
+            }.getOrDefault(false)
+            if (ok) return ResolvedTarget(official, isSynthetic = false)
+        }
+
+        // 2. 无官方 RSS 时合成最新 50 条主播公开声音
+        if (userId != null) {
+            return ResolvedTarget(LIZHI_SCHEME + userId, isSynthetic = true)
+        }
+        throw IllegalStateException("该荔枝播单暂无公开 RSS，请分享其中任意一集「声音」链接后再订阅")
+    }
+
+    private fun renderLizhiRss(userId: String): String {
+        require(userId.matches(Regex("[0-9]+"))) { "无效的荔枝主播标识" }
+        val (ui, arr) = fetchLizhiUserVoices(userId)
+        val author = ui.optString("name").ifBlank { "荔枝FM主播" }
+        val photo = ui.optString("photo").orEmpty()
+        val link = "https://www.lizhi.fm/user/$userId"
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        sb.append("<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n<channel>\n")
+        sb.append("<title>").append(xmlEscape(author)).append("</title>\n")
+        sb.append("<link>").append(xmlEscape(link)).append("</link>\n")
+        sb.append("<description>").append(cdata("荔枝声音主播：$author 的公开声音列表")).append("</description>\n")
+        if (photo.isNotBlank()) sb.append("<itunes:image href=\"").append(xmlEscape(photo)).append("\"/>\n")
+        sb.append("<itunes:author>").append(xmlEscape(author)).append("</itunes:author>\n")
+
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val entry = arr.optJSONObject(i) ?: continue
+            val vi = entry.optJSONObject("voiceInfo") ?: continue
+            val rawUrl = entry.optJSONObject("voicePlayProperty")?.optString("trackUrl").orEmpty()
+            if (rawUrl.isBlank()) continue
+            val audio = rawUrl.replaceFirst("http://", "https://")
+            val vid = vi.optString("voiceId").ifBlank { "v_${i}_$userId" }
+            val name = vi.optString("name").ifBlank { "第 ${count + 1} 集" }
+            val durSec = vi.optLong("duration", 0L).coerceAtLeast(0L)
+            val ctime = vi.optLong("createTime", 0L)
+            val pubDate = if (ctime > 0) Instant.ofEpochMilli(ctime * 1000L).toString() else ""
+            val img = vi.optString("imageUrl").ifBlank { photo }
+            val intro = entry.optJSONObject("voiceDetailProperty")?.optString("text").orEmpty()
+
+            sb.append("<item>")
+            sb.append("<title>").append(xmlEscape(name)).append("</title>")
+            sb.append("<link>").append(xmlEscape("https://www.lizhi.fm/voice/$vid")).append("</link>")
+            sb.append("<guid isPermaLink=\"false\">lizhi_").append(xmlEscape(vid)).append("</guid>")
+            if (pubDate.isNotBlank()) sb.append("<pubDate>").append(pubDate).append("</pubDate>")
+            sb.append("<description>").append(cdata(intro.ifBlank { name })).append("</description>")
+            sb.append("<enclosure url=\"").append(xmlEscape(audio)).append("\" length=\"0\" type=\"audio/mpeg\"/>")
+            if (durSec > 0) sb.append("<itunes:duration>").append(durSec).append("</itunes:duration>")
+            if (img.isNotBlank()) sb.append("<itunes:image href=\"").append(xmlEscape(img)).append("\"/>")
+            sb.append("</item>\n")
+            count++
+        }
+        if (count == 0) throw IllegalStateException("该荔枝主播暂未返回可订阅的公开声音")
+        sb.append("</channel>\n</rss>")
+        return sb.toString()
+    }
+
+    // ---------------------------------------------------------------- 通用分享网页兜底
+
+    fun isFanqieHostUrl(url: String): Boolean {
+        val h = url.toHttpUrlOrNull()?.host?.lowercase() ?: return false
+        return h == "novelfm.com" || h.endsWith(".novelfm.com") ||
+            h == "changdunovel.com" || h.endsWith(".changdunovel.com") ||
+            h == "fanqienovel.com" || h.endsWith(".fanqienovel.com")
+    }
+
+    fun extractTitleFromText(raw: String): String? {
+        val book = Regex("""《([^》]{2,60})》""").find(raw)?.groupValues?.get(1)?.trim()
+        if (!book.isNullOrBlank()) return cleanSearchTitle(book)
+        return null
+    }
+
+    fun extractPageTitle(url: String): String? {
+        val body = runCatching { httpGet(url, maxRetries = 0).first }.getOrNull() ?: return null
+        val og = Regex("""<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .find(body)?.groupValues?.get(1)
+            ?: Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:title|twitter:title)["']""", RegexOption.IGNORE_CASE)
+                .find(body)?.groupValues?.get(1)
+        val t = og ?: Regex("""<title[^>]*>(.*?)</title>""", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim()
+        return t?.let { cleanSearchTitle(it) }
+    }
+
+    private fun cleanSearchTitle(raw: String): String {
+        return raw.replace(Regex("""[-_|—–].*(?:FM|fm|喜马拉雅|荔枝|蜻蜓|网易云|小宇宙|播客|听书|小说).*$"""), "")
+            .trim().take(40)
+    }
+
+    private fun normTitle(s: String): String = s.lowercase().replace(Regex("""[\s\p{Punct}·•「」《》〈〉【】\[\]()（）—_-]+"""), "")
+
+    /** 在 Apple Podcasts 目录中按作品名检索同名且可解析的官方 RSS 源 */
+    fun findPublicRssByTitle(candidates: List<String>): String? {
+        val terms = candidates.map { it.trim() }.filter { it.length >= 2 }.distinct().take(2)
+        for (term in terms) {
+            val u = "https://itunes.apple.com/search?term=" + URLEncoder.encode(term, "UTF-8") +
+                "&entity=podcast&country=cn&limit=10"
+            val body = runCatching { httpGet(u, maxRetries = 0).first }.getOrNull() ?: continue
+            val results = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull() ?: continue
+            val targetNorm = normTitle(term)
+            if (targetNorm.length < 2) continue
+            var best: String? = null
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val name = item.optString("collectionName").trim()
+                val feed = item.optString("feedUrl").trim()
+                if (feed.isEmpty()) continue
+                val nameNorm = normTitle(name)
+                val strong = nameNorm == targetNorm || (nameNorm.length >= 3 && targetNorm.length >= 3 && nameNorm.contains(targetNorm))
+                if (strong && best == null) best = feed
+            }
+            if (best != null) {
+                val ok = runCatching {
+                    FeedParser.parse(httpGet(best, maxRetries = 0).first)?.items?.isNotEmpty() == true
+                }.getOrDefault(false)
+                if (ok) return best
+            }
+        }
+        return null
+    }
+
+    /** 若普通分享网页通过 Open Graph 暴露了直接音频地址，构造单集 RSS XML */
+    fun buildOgAudioRss(url: String, pageHtml: String? = null): String? {
+        val html = pageHtml ?: runCatching { httpGet(url, maxRetries = 0).first }.getOrNull() ?: return null
+        fun meta(prop: String): String? {
+            val a = Regex("""<meta[^>]+(?:property|name)=["']""" + Regex.escape(prop) + """["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+            val b = Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']""" + Regex.escape(prop) + """["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+            return (a ?: b)?.takeIf { it.isNotBlank() }
+        }
+        val audio = (meta("og:audio:secure_url") ?: meta("og:audio"))?.replace("&amp;", "&") ?: return null
+        val fullAudio = if (audio.startsWith("http")) audio else (url.toHttpUrlOrNull()?.resolve(audio)?.toString() ?: return null)
+        if (!fullAudio.startsWith("http")) return null
+        val title = meta("og:title") ?: "分享的声音"
+        val img = meta("og:image").orEmpty()
+        val desc = meta("og:description") ?: title
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\"><channel>")
+        sb.append("<title>").append(xmlEscape(title)).append("</title>")
+        sb.append("<link>").append(xmlEscape(url)).append("</link>")
+        sb.append("<description>").append(cdata(desc)).append("</description>")
+        if (img.isNotBlank()) sb.append("<itunes:image href=\"").append(xmlEscape(img)).append("\"/>")
+        sb.append("<item><title>").append(xmlEscape(title)).append("</title><guid isPermaLink=\"false\">").append(xmlEscape(fullAudio)).append("</guid>")
+        sb.append("<enclosure url=\"").append(xmlEscape(fullAudio)).append("\" length=\"0\" type=\"audio/mpeg\"/></item></channel></rss>")
+        return sb.toString()
     }
 
     // ---------------------------------------------------------------- Apple 播客
