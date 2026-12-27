@@ -10,8 +10,10 @@ import com.freelist.domain.model.SourcePlatform
 
 /** 发现页 UI 状态：外部平台推荐 / 搜索 / 专辑详情 + 已订阅 RSS / OPML 集合 */
 data class DiscoverUiState(
-    /** 当前选中的外部内容源 */
-    val sourcePlatform: SourcePlatform = SourcePlatform.XIMALAYA,
+    /** 当前选中的一级内容源：内置资源 / 外置插件 / RSS 订阅 */
+    val sourcePlatform: SourcePlatform = SourcePlatform.BUILTIN,
+    /** 「内置资源」下的子源筛选：all / ximalaya / bilibili */
+    val builtinFilter: String = BUILTIN_FILTER_ALL,
     /** 已订阅的 RSS / OPML / 本地集合 */
     val subscribedCollections: List<ContentCollection> = emptyList(),
     /** 喜马拉雅热播榜专辑 */
@@ -48,3 +50,6 @@ data class DiscoverUiState(
     /** 一次性提示（Toast） */
     val message: String? = null
 )
+const val BUILTIN_FILTER_ALL = "all"
+const val BUILTIN_FILTER_XIMALAYA = "ximalaya"
+const val BUILTIN_FILTER_BILIBILI = "bilibili"

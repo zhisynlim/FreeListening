@@ -86,7 +86,7 @@ data class AppearanceSettings(
     /** 书架默认打开的分组 id；null 表示「全部」 */
     val defaultGroupId: String? = null,
     /** 发现默认打开的内容源 */
-    val defaultSourcePlatform: SourcePlatform = SourcePlatform.XIMALAYA,
+    val defaultSourcePlatform: SourcePlatform = SourcePlatform.BUILTIN,
     /** 桌面应用图标背景色（白色内部图案不变） */
     val iconBackground: AppIconBackground = AppIconBackground.DEFAULT
 )

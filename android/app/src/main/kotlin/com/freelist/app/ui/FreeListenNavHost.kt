@@ -154,7 +154,7 @@ fun FreeListenNavHost(appearance: AppearanceSettings) {
     var librarySelectionRequest by remember { mutableIntStateOf(0) }
     var librarySelectionGroup by remember { mutableStateOf<String?>(null) }
     var discoverSelectionRequest by remember { mutableIntStateOf(0) }
-    var discoverSelectionSource by remember { mutableStateOf(SourcePlatform.XIMALAYA) }
+    var discoverSelectionSource by remember { mutableStateOf(SourcePlatform.BUILTIN) }
 
     val navigateToTabRoute: (String) -> Unit = { route ->
         if (currentRoute != route) {

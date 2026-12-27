@@ -2,6 +2,8 @@ package com.freelist.data.plugin
 
 import android.content.Context
 import com.freelist.domain.model.InstalledPlugin
+import com.freelist.domain.model.PluginBookSource
+import com.freelist.domain.model.PluginSourceHealth
 import com.freelist.domain.repository.ResolvedAudio
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +33,10 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -174,17 +179,16 @@ internal class PluginRuntime(
     }
 
     fun invoke(handle: PluginSourceHandle, method: String, args: List<Any?>): Any? {
-        synchronized(lock) {
-            val cx = JsContext.enter()
-            try {
-                cx.optimizationLevel = -1
-                cx.languageVersion = JsContext.VERSION_ES6
-                val fn = jsGet(handle.source, method) as? Function ?: return null
-                val jsArgs = args.map { toJsArg(it, cx, scope) }.toTypedArray()
-                return fn.call(cx, scope, handle.source, jsArgs)
-            } finally {
-                JsContext.exit()
-            }
+        // 每个源对象持有独立的 host 属性；放开串行锁，让不同书源的搜索/检测可并发执行。
+        val fn = synchronized(lock) { jsGet(handle.source, method) as? Function } ?: return null
+        val cx = JsContext.enter()
+        try {
+            cx.optimizationLevel = -1
+            cx.languageVersion = JsContext.VERSION_ES6
+            val jsArgs = args.map { toJsArg(it, cx, scope) }.toTypedArray()
+            return fn.call(cx, scope, handle.source, jsArgs)
+        } finally {
+            JsContext.exit()
         }
     }
 
@@ -218,6 +222,12 @@ class PluginManager @Inject constructor(
     private val sourceIndex = LinkedHashMap<String, PluginSourceHandle>()
     private val _plugins = MutableStateFlow<List<InstalledPlugin>>(emptyList())
     val plugins: StateFlow<List<InstalledPlugin>> = _plugins.asStateFlow()
+    private val _sourceStates = MutableStateFlow<List<PluginBookSource>>(emptyList())
+    val sourceStates: StateFlow<List<PluginBookSource>> = _sourceStates.asStateFlow()
+    private val checkingSourceIds = HashSet<String>()
+    private val checkExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "plugin-source-check").apply { isDaemon = true }
+    }
 
     fun ensureLoaded() {
         if (loaded) return
@@ -279,7 +289,14 @@ class PluginManager @Inject constructor(
             return runtime.also { runtimes[id] = it }
         }
         runtimes[id] = runtime
-        handles.forEach { sourceIndex[it.info.id] = it }
+        val removedIds = prefs.getStringSet(KEY_REMOVED_SOURCES, emptySet()).orEmpty()
+        handles.forEach { handle ->
+            if (handle.info.id in removedIds) {
+                runtime.sources.remove(handle.info.id)
+            } else {
+                sourceIndex[handle.info.id] = handle
+            }
+        }
         if (strict && runtime.sources.isEmpty()) {
             runtimes.remove(id)
             throw IllegalStateException("插件未注册任何可用的听书源")
@@ -289,6 +306,7 @@ class PluginManager @Inject constructor(
 
     private fun publishLocked() {
         _plugins.value = runtimes.values.map { rt ->
+            val enabledCount = rt.sources.keys.count { isSourceEnabledLocked(it) }
             InstalledPlugin(
                 id = rt.id,
                 name = rt.manifest.name,
@@ -296,14 +314,95 @@ class PluginManager @Inject constructor(
                 author = rt.manifest.author.takeIf { it.isNotBlank() },
                 description = rt.manifest.description.takeIf { it.isNotBlank() },
                 sourceCount = rt.sources.size,
-                enabledSourceCount = rt.sources.size
+                enabledSourceCount = enabledCount
+            )
+        }
+        _sourceStates.value = sourceIndex.values.map { handle ->
+            val info = handle.info
+            val enabled = isSourceEnabledLocked(info.id)
+            val health = when {
+                info.id in checkingSourceIds -> PluginSourceHealth.CHECKING
+                else -> prefs.getString(KEY_HEALTH_PREFIX + info.id, null)
+                    ?.let { runCatching { PluginSourceHealth.valueOf(it) }.getOrNull() }
+                    ?.takeIf { it != PluginSourceHealth.CHECKING }
+                    ?: PluginSourceHealth.UNCHECKED
+            }
+            val latency = if (prefs.contains(KEY_LATENCY_PREFIX + info.id)) {
+                prefs.getLong(KEY_LATENCY_PREFIX + info.id, 0L).takeIf { it >= 0L }
+            } else null
+            val tags = listOfNotNull(
+                info.group.ifBlank { if (info.name.contains("电台") || info.name.contains("广播")) "广播" else "听书" },
+                if (info.hasSearch) "搜索" else null,
+                if (info.hasCategoryPage) "发现" else null
+            ).distinct().joinToString(" · ")
+            PluginBookSource(
+                id = info.id,
+                pluginId = info.pluginId,
+                pluginName = info.pluginName,
+                name = info.name,
+                url = info.url,
+                group = info.group,
+                capabilityTags = tags,
+                enabled = enabled,
+                health = health,
+                latencyMs = latency,
+                message = prefs.getString(KEY_MESSAGE_PREFIX + info.id, null)
             )
         }
     }
 
+    private fun isSourceEnabledLocked(sourceId: String): Boolean =
+        prefs.getBoolean(KEY_ENABLED_PREFIX + sourceId, true)
+
+    /** 已启用的插件书源（用于发现页浏览与搜索） */
     fun sources(): List<PluginSourceInfo> {
         ensureLoaded()
+        return synchronized(lock) {
+            sourceIndex.values.filter { isSourceEnabledLocked(it.info.id) }.map { it.info }
+        }
+    }
+
+    /** 全部未移除的书源信息（含已停用项，供已收藏书籍详情/章节解析使用） */
+    fun allSourceInfos(): List<PluginSourceInfo> {
+        ensureLoaded()
         return synchronized(lock) { sourceIndex.values.map { it.info } }
+    }
+
+    /** 全部未移除的书源（含已停用项，供管理页展示） */
+    fun allSourceStates(): List<PluginBookSource> {
+        ensureLoaded()
+        synchronized(lock) {
+            if (_sourceStates.value.isEmpty() && sourceIndex.isNotEmpty()) publishLocked()
+        }
+        return _sourceStates.value
+    }
+
+    fun setSourcesEnabled(sourceIds: Collection<String>, enabled: Boolean) {
+        if (sourceIds.isEmpty()) return
+        ensureLoaded()
+        synchronized(lock) {
+            val editor = prefs.edit()
+            sourceIds.forEach { id -> editor.putBoolean(KEY_ENABLED_PREFIX + id, enabled) }
+            editor.apply()
+            publishLocked()
+        }
+    }
+
+    fun removeSource(sourceId: String) {
+        ensureLoaded()
+        synchronized(lock) {
+            val handle = sourceIndex.remove(sourceId) ?: return
+            runtimes[handle.info.pluginId]?.sources?.remove(sourceId)
+            val removed = HashSet(prefs.getStringSet(KEY_REMOVED_SOURCES, emptySet()).orEmpty())
+            removed.add(sourceId)
+            prefs.edit()
+                .putStringSet(KEY_REMOVED_SOURCES, removed)
+                .remove(KEY_HEALTH_PREFIX + sourceId)
+                .remove(KEY_LATENCY_PREFIX + sourceId)
+                .remove(KEY_MESSAGE_PREFIX + sourceId)
+                .apply()
+            publishLocked()
+        }
     }
 
     fun sourceCount(): Int = synchronized(lock) { sourceIndex.size }
@@ -407,6 +506,8 @@ class PluginManager @Inject constructor(
         }
 
         synchronized(lock) {
+            // 重新导入同一插件包时，清除历史“移除书源”标记，恢复包内全部源
+            prefs.edit().remove(KEY_REMOVED_SOURCES).apply()
             val old = runtimes.remove(id)
             old?.sources?.keys?.forEach { sourceIndex.remove(it) }
             dir.deleteRecursively()
@@ -423,15 +524,8 @@ class PluginManager @Inject constructor(
                 throw IllegalArgumentException("插件加载失败：${jsErrorMessage(t)}")
             }
             publishLocked()
-            return InstalledPlugin(
-                id = runtime.id,
-                name = runtime.manifest.name,
-                version = runtime.manifest.version,
-                author = runtime.manifest.author.takeIf { it.isNotBlank() },
-                description = runtime.manifest.description.takeIf { it.isNotBlank() },
-                sourceCount = runtime.sources.size,
-                enabledSourceCount = runtime.sources.size
-            )
+            return _plugins.value.firstOrNull { it.id == runtime.id }
+                ?: throw IllegalStateException("插件状态发布失败")
         }
     }
 
@@ -454,7 +548,7 @@ class PluginManager @Inject constructor(
         val list = sources().filter { it.hasSearch }
         if (list.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
-            val semaphore = Semaphore(4)
+            val semaphore = Semaphore(6)
             coroutineScope {
                 list.map { info ->
                     async {
@@ -471,7 +565,7 @@ class PluginManager @Inject constructor(
         val list = sources().filter { it.hasCategoryMenus && it.hasCategoryPage }.take(limitSources)
         if (list.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
-            val semaphore = Semaphore(4)
+            val semaphore = Semaphore(6)
             coroutineScope {
                 list.map { info ->
                     async {
@@ -481,6 +575,74 @@ class PluginManager @Inject constructor(
                     }
                 }.awaitAll().flatten()
             }
+        }
+    }
+
+    suspend fun checkSource(sourceId: String): PluginBookSource {
+        ensureLoaded()
+        val startedAt = System.currentTimeMillis()
+        synchronized(lock) {
+            checkingSourceIds.add(sourceId)
+            publishLocked()
+        }
+        val future = checkExecutor.submit(Callable {
+            runSourceProbe(sourceId)
+        })
+        val result = try {
+            future.get(22, TimeUnit.SECONDS)
+        } catch (timeout: TimeoutException) {
+            future.cancel(true)
+            Pair(PluginSourceHealth.FAILED, "检测超时（超过 22 秒未响应）")
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            future.cancel(true)
+            Pair(PluginSourceHealth.FAILED, "检测已取消")
+        } catch (t: Throwable) {
+            future.cancel(true)
+            Pair(PluginSourceHealth.FAILED, jsErrorMessage(t.cause ?: t))
+        }
+        val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+        val finalHealth = if (result.first == PluginSourceHealth.HEALTHY && latency >= SLOW_SOURCE_THRESHOLD_MS) {
+            PluginSourceHealth.SLOW
+        } else {
+            result.first
+        }
+        val finalMessage = if (finalHealth == PluginSourceHealth.SLOW) "响应较慢" else result.second
+        synchronized(lock) {
+            checkingSourceIds.remove(sourceId)
+            prefs.edit()
+                .putString(KEY_HEALTH_PREFIX + sourceId, finalHealth.name)
+                .putLong(KEY_LATENCY_PREFIX + sourceId, latency)
+                .putString(KEY_MESSAGE_PREFIX + sourceId, finalMessage.take(100))
+                .apply()
+            publishLocked()
+        }
+        return _sourceStates.value.firstOrNull { it.id == sourceId }
+            ?: throw IllegalStateException("插件书源不存在")
+    }
+
+    private fun runSourceProbe(sourceId: String): Pair<PluginSourceHealth, String> {
+        return try {
+            val handle = acquire(sourceId)
+            val info = handle.info
+            val count = when {
+                info.hasSearch -> {
+                    val raw = handle.runtime.invoke(handle, "search", listOf("有声小说", 1))
+                    if (raw !is Scriptable) throw IllegalStateException("搜索接口未返回有效数据")
+                    jsToKotlin(raw).asStringMap()["books"].asListAny().size
+                }
+                info.hasCategoryMenus && info.hasCategoryPage -> {
+                    val books = browseSource(sourceId, 5)
+                    if (books.isEmpty()) throw IllegalStateException("分类页未返回可浏览的书籍")
+                    books.size
+                }
+                info.url.startsWith("http") -> 0
+                else -> throw IllegalStateException("书源缺少可用的搜索或分类入口")
+            }
+            val label = if (count > 0) "返回 $count 条内容" else "接口连接正常"
+            Pair(PluginSourceHealth.HEALTHY, label)
+        } catch (t: Throwable) {
+            Pair(PluginSourceHealth.FAILED, jsErrorMessage(t))
         }
     }
 
@@ -635,6 +797,12 @@ class PluginManager @Inject constructor(
         private const val MAX_PLUGIN_ZIP_BYTES = 12 * 1024 * 1024
         private const val MAX_PLUGIN_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
         private const val MAX_PLUGIN_SINGLE_FILE_BYTES = 4 * 1024 * 1024
+        private const val SLOW_SOURCE_THRESHOLD_MS = 3_000L
+        private const val KEY_REMOVED_SOURCES = "removed_source_ids"
+        private const val KEY_ENABLED_PREFIX = "source_enabled."
+        private const val KEY_HEALTH_PREFIX = "source_health."
+        private const val KEY_LATENCY_PREFIX = "source_latency."
+        private const val KEY_MESSAGE_PREFIX = "source_message."
 
         fun isZipBytes(bytes: ByteArray): Boolean =
             bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&

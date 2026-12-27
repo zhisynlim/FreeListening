@@ -389,9 +389,9 @@ internal fun AppearanceScreen(
 }
 
 private fun sourcePlatformLabel(platform: SourcePlatform): String = when (platform) {
-    SourcePlatform.XIMALAYA -> "喜马拉雅"
-    SourcePlatform.BILIBILI -> "哔哩哔哩"
-    SourcePlatform.OTHER -> "其他来源"
+    SourcePlatform.BUILTIN -> "内置资源"
+    SourcePlatform.PLUGIN -> "外置插件"
+    SourcePlatform.RSS -> "RSS 订阅"
 }
 
 @Composable

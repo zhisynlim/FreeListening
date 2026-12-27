@@ -13,6 +13,7 @@ import com.freelist.domain.model.ContentCollection
 import com.freelist.domain.model.InstalledPlugin
 import com.freelist.domain.model.PlatformRef
 import com.freelist.domain.model.PlayableItem
+import com.freelist.domain.model.PluginBookSource
 import com.freelist.domain.model.RssFeed
 import com.freelist.domain.model.SourceType
 import com.freelist.domain.repository.OtherSourcesRepository
@@ -23,12 +24,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.MessageDigest
@@ -124,50 +119,6 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun importPlugin(content: String): Result<Int> = withContext(Dispatchers.IO) {
-        val name: String
-        val entries: List<Pair<String, String>>
-        try {
-            val root = json.parseToJsonElement(content).jsonObject
-            name = root["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: "导入插件"
-            val feedsArray = root["feeds"]?.jsonArray ?: JsonArray(emptyList())
-            val list = mutableListOf<Pair<String, String>>()
-            for (element in feedsArray) {
-                when (element) {
-                    is JsonPrimitive -> element.content.takeIf { it.isNotBlank() }?.let { list += it to name }
-                    is JsonObject -> {
-                        val url = (element["url"] ?: element["xmlUrl"])?.jsonPrimitive?.content
-                        val title = element["title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                        if (!url.isNullOrBlank()) list += url to (title ?: name)
-                    }
-
-                    else -> Unit
-                }
-            }
-            entries = list
-        } catch (t: Throwable) {
-            return@withContext Result.Failure(
-                AppError.Remote("插件文件格式不正确，应为 JSON：{\"name\": \"...\", \"feeds\": [\"RSS 链接\"]}")
-            )
-        }
-        if (entries.isEmpty()) {
-            return@withContext Result.Failure(AppError.Remote("插件文件中没有可用的订阅源（feeds）"))
-        }
-        var success = 0
-        var lastError: String? = null
-        for ((url, plugin) in entries) {
-            when (val r = addFeedInternal(url, pluginName = plugin)) {
-                is Result.Success -> success++
-                is Result.Failure -> lastError = r.error.displayMessage()
-            }
-        }
-        if (success == 0) {
-            Result.Failure(AppError.Remote("插件内订阅全部导入失败：${lastError ?: "网络异常"}"))
-        } else {
-            Result.Success(success)
-        }
-    }
-
     override suspend fun removeFeed(id: String) {
         rssDao.deleteFeed(id)
     }
@@ -176,22 +127,6 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         val existing = rssDao.getFeedById(id)
             ?: return@withContext Result.Failure(AppError.Remote("订阅源不存在"))
         addFeedInternal(existing.url, pluginName = existing.pluginName)
-    }
-
-    override suspend fun search(keyword: String): List<ContentCollection> {
-        val kw = keyword.trim()
-        if (kw.isEmpty()) {
-            val countMap = rssDao.getAllItems().groupingBy { it.feedId }.eachCount()
-            return rssDao.getFeeds().map { it.toCollection(countMap[it.id] ?: 0) }
-        }
-        val rssResults = rssDao.getFeeds()
-            .filter { it.title.contains(kw, true) || it.author?.contains(kw, true) == true || it.description?.contains(kw, true) == true }
-            .map { it.toCollection(itemCount = rssDao.getItems(it.id).size) }
-        val pluginResults = runCatching { pluginManager.searchAll(kw) }
-            .onFailure { Timber.tag("Plugin").w(it, "插件搜索失败") }
-            .getOrDefault(emptyList())
-            .map { it.toPluginCollection() }
-        return (rssResults + pluginResults).distinctBy { it.id }
     }
 
     override suspend fun feedDetail(feedId: String): ContentCollection? {
@@ -204,7 +139,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
                 val detail = runCatching {
                     pluginManager.bookDetail(sourceId, bookUrl, loadEpisodes = false, loadFullPages = false)
                 }.onFailure { Timber.tag("Plugin").w(it, "插件详情加载失败：%s", jsErrorMessage(it)) }.getOrNull()
-                val info = pluginManager.sources().firstOrNull { it.id == sourceId }
+                val info = pluginManager.allSourceInfos().firstOrNull { it.id == sourceId }
                 val fallback = cached
                 ContentCollection(
                     id = collectionId(feedId),
@@ -232,7 +167,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         if (pluginKey != null) {
             val (sourceId, bookUrl, keyTitle) = decodePluginBookKey(pluginKey) ?: return emptyList()
             return withContext(Dispatchers.IO) {
-                val info = pluginManager.sources().firstOrNull { it.id == sourceId }
+                val info = pluginManager.allSourceInfos().firstOrNull { it.id == sourceId }
                 val cached = pluginBookCache[pluginKey]
                 val detail = runCatching {
                     pluginManager.bookDetail(
@@ -289,11 +224,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
                     hotPluginCache = null
                     pluginInstalledResult(installed)
                 } else {
-                    val text = String(bytes, Charsets.UTF_8)
-                    when (val r = importPlugin(text)) {
-                        is Result.Success -> Result.Success("已导入插件订阅 ${r.data} 个")
-                        is Result.Failure -> r
-                    }
+                    Result.Failure(AppError.Remote("插件格式不正确：请选择 ZIP 格式的随身听书插件包（含 manifest.json 和 JS 脚本）"))
                 }
             } catch (t: Throwable) {
                 Result.Failure(AppError.Remote("导入插件失败：${t.message ?: "插件格式不正确"}"))
@@ -333,11 +264,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
                 hotPluginCache = null
                 pluginInstalledResult(installed)
             } else {
-                val text = String(bytes, Charsets.UTF_8)
-                when (val r = importPlugin(text)) {
-                    is Result.Success -> Result.Success("已导入插件订阅 ${r.data} 个")
-                    is Result.Failure -> r
-                }
+                Result.Failure(AppError.Remote("链接下载的不是 ZIP 插件包，请确认填写的是随身听书插件 ZIP 直链"))
             }
         } catch (t: Throwable) {
             Result.Failure(AppError.Remote("导入插件失败：${t.message ?: "网络异常或文件格式不正确"}"))
@@ -350,24 +277,70 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         pluginBookCache.clear()
     }
 
-    override suspend fun hotCollections(): List<ContentCollection> = withContext(Dispatchers.IO) {
-        val rss = rssDao.getFeeds().map { it.toCollection(rssDao.getItems(it.id).size) }
+    override suspend fun hotPluginCollections(): List<ContentCollection> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val cached = hotPluginCache
         val pluginBooks = if (cached != null && now - cached.first < HOT_CACHE_TTL_MS) {
             cached.second
         } else {
-            val fresh = runCatching { pluginManager.browseHot(limitSources = 8, perSource = 8) }
+            val fresh = runCatching { pluginManager.browseHot(limitSources = 12, perSource = 6) }
                 .onFailure { Timber.tag("Plugin").w(it, "插件分类浏览失败") }
                 .getOrDefault(emptyList())
             hotPluginCache = now to fresh
             fresh
         }
-        if (pluginBooks.isNotEmpty()) {
-            rss + pluginBooks.map { it.toPluginCollection() }.distinctBy { it.id }
-        } else {
-            rss
+        pluginBooks.map { it.toPluginCollection() }.distinctBy { it.id }
+    }
+
+    override suspend fun searchPlugins(keyword: String): List<ContentCollection> {
+        if (keyword.isBlank()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            pluginManager.searchAll(keyword).map { it.toPluginCollection() }.distinctBy { it.id }
         }
+    }
+
+    override fun observePluginSources(): Flow<List<PluginBookSource>> =
+        pluginManager.sourceStates.onStart {
+            withContext(Dispatchers.IO) { pluginManager.ensureLoaded() }
+        }
+
+    override suspend fun getPluginSources(): List<PluginBookSource> =
+        withContext(Dispatchers.IO) { pluginManager.allSourceStates() }
+
+    override suspend fun checkPluginSource(sourceId: String): PluginBookSource =
+        pluginManager.checkSource(sourceId)
+
+    override fun setPluginSourceEnabled(sourceId: String, enabled: Boolean) {
+        pluginManager.setSourcesEnabled(listOf(sourceId), enabled)
+        hotPluginCache = null
+    }
+
+    override fun setPluginSourcesEnabled(sourceIds: List<String>, enabled: Boolean) {
+        pluginManager.setSourcesEnabled(sourceIds, enabled)
+        hotPluginCache = null
+    }
+
+    override fun removePluginSource(sourceId: String) {
+        pluginManager.removeSource(sourceId)
+        hotPluginCache = null
+        pluginBookCache.entries.removeAll { (key, _) -> pluginSourceId(key) == sourceId }
+    }
+
+    override suspend fun hotRssCollections(): List<ContentCollection> = withContext(Dispatchers.IO) {
+        rssDao.getFeeds().map { feed -> feed.toCollection(itemCount = rssDao.getItems(feed.id).size) }
+    }
+
+    override suspend fun searchRss(keyword: String): List<ContentCollection> = withContext(Dispatchers.IO) {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return@withContext hotRssCollections()
+        rssDao.getFeeds()
+            .filter { feed ->
+                feed.title.contains(kw, true) ||
+                    feed.author?.contains(kw, true) == true ||
+                    feed.description?.contains(kw, true) == true ||
+                    rssDao.getItems(feed.id).any { it.title.contains(kw, true) }
+            }
+            .map { feed -> feed.toCollection(itemCount = rssDao.getItems(feed.id).size) }
     }
 
     override suspend fun resolveAudio(item: PlayableItem): ResolvedAudio? {
@@ -488,7 +461,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
             author = author,
             coverUrl = coverUrl,
             description = intro,
-            category = "$pluginName · $sourceName",
+            category = sourceName,
             updatedAt = null,
             itemCount = 0,
             platformRef = PlatformRef(PLATFORM_KEY, key)

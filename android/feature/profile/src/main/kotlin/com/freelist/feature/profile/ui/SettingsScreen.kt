@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -40,7 +40,10 @@ import com.freelist.domain.model.BottomNavItem
 import com.freelist.domain.model.SourcePlatform
 
 private const val PAGE_HOME = "home"
-private const val PAGE_ACCOUNT = "account"
+private const val PAGE_SOURCE = "source"
+private const val PAGE_SOURCE_BUILTIN = "source:builtin"
+private const val PAGE_SOURCE_PLUGINS = "source:plugins"
+private const val PAGE_SOURCE_RSS = "source:rss"
 private const val PAGE_APPEARANCE = "appearance"
 private const val PAGE_SYNC = "sync"
 private const val PAGE_ABOUT = "about"
@@ -48,7 +51,7 @@ private const val PAGE_PLAYER = "player"
 private const val PAGE_LOGIN_PREFIX = "login:"
 
 /**
- * 设置页（原「我的」）：分为 账号和内容 / 外观与主题 / 播放设置 / 数据服务 / 关于 五个部分。
+ * 设置页（原「我的」）：分为 书源管理 / 外观与主题 / 播放设置 / 数据服务 / 关于 五个部分。
  * 每个部分进入二级界面；二级界面之间用状态切换 + 系统返回键处理，不再嵌套 NavHost。
  */
 @Composable
@@ -77,8 +80,18 @@ fun ProfileScreen(
 
     val renderPage: @Composable (String) -> Unit = { current ->
         when {
-            current == PAGE_ACCOUNT -> {
-                AccountScreen(
+            current == PAGE_SOURCE -> {
+                BookSourceHomeScreen(
+                    state = accountUi,
+                    onBack = goBack,
+                    onOpenBuiltin = { openPage(PAGE_SOURCE_BUILTIN) },
+                    onOpenPlugins = { openPage(PAGE_SOURCE_PLUGINS) },
+                    onOpenRss = { openPage(PAGE_SOURCE_RSS) }
+                )
+            }
+
+            current == PAGE_SOURCE_BUILTIN -> {
+                BuiltinSourceScreen(
                     state = accountUi,
                     onBack = goBack,
                     onOpenPlatform = { platform ->
@@ -86,6 +99,14 @@ fun ProfileScreen(
                         openPage(PAGE_LOGIN_PREFIX + platform.key)
                     }
                 )
+            }
+
+            current == PAGE_SOURCE_PLUGINS -> {
+                PluginManagementScreen(onBack = goBack)
+            }
+
+            current == PAGE_SOURCE_RSS -> {
+                RssSubscriptionScreen(onBack = goBack)
             }
 
             current.startsWith(PAGE_LOGIN_PREFIX) -> {
@@ -206,14 +227,14 @@ private fun SettingsHome(
         SettingsCard {
             Column {
                 SettingsEntryRow(
-                    icon = Icons.Outlined.AccountCircle,
-                    title = "账号和内容",
+                    icon = Icons.Outlined.LibraryBooks,
+                    title = "书源管理",
                     subtitle = if (loggedInPlatforms.isEmpty()) {
-                        "登录喜马拉雅 / 哔哩哔哩，管理 RSS、OPML 与插件内容源"
+                        "内置资源 · 外置插件 · RSS 订阅"
                     } else {
-                        "已登录 ${loggedInPlatforms.joinToString("、")} · 管理 RSS、OPML 与插件内容源"
+                        "已登录 ${loggedInPlatforms.joinToString("、")} · 外置插件 · RSS 订阅"
                     },
-                    onClick = { onOpenPage(PAGE_ACCOUNT) }
+                    onClick = { onOpenPage(PAGE_SOURCE) }
                 )
                 SettingsDivider()
                 SettingsEntryRow(

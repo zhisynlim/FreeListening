@@ -99,9 +99,7 @@ class AppSettingsRepositoryImpl @Inject constructor(
                 splashDurationMs = normalizeSplashDuration(prefs[Keys.SPLASH_DURATION] ?: 1000L),
                 defaultTab = BottomNavItem.fromKey(prefs[Keys.DEFAULT_TAB]) ?: BottomNavItem.LIBRARY,
                 defaultGroupId = prefs[Keys.DEFAULT_GROUP_ID]?.takeIf { it.isNotBlank() },
-                defaultSourcePlatform = prefs[Keys.DEFAULT_SOURCE_PLATFORM]
-                    ?.let { name -> SourcePlatform.entries.firstOrNull { it.name == name } }
-                    ?: SourcePlatform.XIMALAYA,
+                defaultSourcePlatform = SourcePlatform.fromPersistedKey(prefs[Keys.DEFAULT_SOURCE_PLATFORM]),
                 iconBackground = AppIconBackground.fromKey(prefs[Keys.ICON_BACKGROUND])
             )
         }

@@ -24,6 +24,8 @@ import com.freelist.domain.repository.XimalayaRepository
 import com.freelist.player.controller.PlayerController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -108,7 +110,7 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch {
             val defaultSource = runCatching {
                 appSettingsRepository.appearance.first().defaultSourcePlatform
-            }.getOrDefault(SourcePlatform.XIMALAYA)
+            }.getOrDefault(SourcePlatform.BUILTIN)
             _uiState.update { it.copy(sourcePlatform = defaultSource) }
             refreshPlatformAlbums()
         }
@@ -120,6 +122,7 @@ class DiscoverViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 sourcePlatform = platform,
+                builtinFilter = BUILTIN_FILTER_ALL,
                 searchResults = null,
                 searchKeyword = "",
                 searchError = null,
@@ -134,6 +137,19 @@ class DiscoverViewModel @Inject constructor(
             )
         }
         bookmarksJob?.cancel()
+        refreshPlatformAlbums()
+    }
+
+    fun setBuiltinFilter(filter: String) {
+        if (_uiState.value.sourcePlatform != SourcePlatform.BUILTIN || _uiState.value.builtinFilter == filter) return
+        _uiState.update {
+            it.copy(
+                builtinFilter = filter,
+                searchResults = null,
+                searchKeyword = "",
+                searchError = null
+            )
+        }
         refreshPlatformAlbums()
     }
 
@@ -196,10 +212,8 @@ class DiscoverViewModel @Inject constructor(
 
     /** 打开合集详情并加载第一页声音 */
     fun openAlbum(collection: ContentCollection) {
-        val platform = platformOf(collection.id)
         _uiState.update {
             it.copy(
-                sourcePlatform = platform,
                 selectedAlbum = collection,
                 albumTracks = emptyList(),
                 trackPage = 0,
@@ -211,6 +225,9 @@ class DiscoverViewModel @Inject constructor(
         }
         observeCollectionBookmarks(collection.id)
         viewModelScope.launch {
+            if (detailSourceOf(collection.id) != DetailSource.XIMALAYA) {
+                launch { loadTracks(page = 1, replace = true) }
+            }
             val detail = runCatching { currentDetail(collection.id) }.getOrNull()
             if (detail != null) {
                 _uiState.update { state ->
@@ -221,10 +238,8 @@ class DiscoverViewModel @Inject constructor(
                     }
                 }
             }
-            if (_uiState.value.sourcePlatform == SourcePlatform.XIMALAYA) {
+            if (detailSourceOf(collection.id) == DetailSource.XIMALAYA) {
                 loadAllTracks()
-            } else {
-                loadTracks(page = 1, replace = true)
             }
         }
     }
@@ -265,9 +280,9 @@ class DiscoverViewModel @Inject constructor(
 
     private suspend fun loadTracks(page: Int, replace: Boolean) = tracksMutex.withLock {
         val album = _uiState.value.selectedAlbum ?: return@withLock
-        val platform = _uiState.value.sourcePlatform
+        val detailSource = detailSourceOf(album.id)
         _uiState.update { it.copy(isLoadingTracks = true, trackError = null) }
-        runCatching { currentTracks(platform, album.id, page) }
+        runCatching { currentTracks(album.id, page) }
             .onSuccess { tracks ->
                 _uiState.update { state ->
                     if (state.selectedAlbum?.id != album.id) return@update state
@@ -276,12 +291,9 @@ class DiscoverViewModel @Inject constructor(
                         isLoadingTracks = false,
                         albumTracks = merged.distinctBy { it.id }.inListeningOrder(),
                         trackPage = page,
-                        hasMoreTracks = when (platform) {
-                            SourcePlatform.BILIBILI, SourcePlatform.OTHER -> false
-                            SourcePlatform.XIMALAYA ->
-                                tracks.size >= TRACK_PAGE_SIZE && page < MAX_TRACK_PAGES
-                        },
-                        allTracksLoaded = platform != SourcePlatform.XIMALAYA
+                        hasMoreTracks = detailSource == DetailSource.XIMALAYA &&
+                            tracks.size >= TRACK_PAGE_SIZE && page < MAX_TRACK_PAGES,
+                        allTracksLoaded = detailSource != DetailSource.XIMALAYA
                     )
                 }
             }
@@ -304,8 +316,7 @@ class DiscoverViewModel @Inject constructor(
     private suspend fun loadAllTracks() = tracksMutex.withLock {
         val album = _uiState.value.selectedAlbum ?: return@withLock
         if (_uiState.value.allTracksLoaded) return@withLock
-        val platform = _uiState.value.sourcePlatform
-        if (platform != SourcePlatform.XIMALAYA) {
+        if (detailSourceOf(album.id) != DetailSource.XIMALAYA) {
             _uiState.update { it.copy(allTracksLoaded = true, hasMoreTracks = false) }
             return@withLock
         }
@@ -354,14 +365,13 @@ class DiscoverViewModel @Inject constructor(
      */
     private suspend fun startTracksPlayback(track: PlayableItem, startAtMs: Long?) {
         val album = _uiState.value.selectedAlbum
-        val platform = _uiState.value.sourcePlatform
         loadAllTracks()
         val tracks = _uiState.value.albumTracks
         var tapped = tracks.firstOrNull { it.id == track.id } ?: track
         val tappedLocal = runCatching { downloadRepository.localUri(tapped.id) }.getOrNull()
-        val needsFreshResolve = platform == SourcePlatform.XIMALAYA || tapped.id.startsWith("plugin:") || tapped.audioUrl.isNullOrBlank()
+        val needsFreshResolve = detailSourceOf(tapped.collectionId) == DetailSource.XIMALAYA || tapped.id.startsWith("plugin:") || tapped.audioUrl.isNullOrBlank()
         if (tappedLocal == null && needsFreshResolve) {
-            val resolved = runCatching { resolvePlayMedia(platform, tapped) }.getOrNull()
+            val resolved = runCatching { resolvePlayMedia(tapped) }.getOrNull()
             if (resolved == null && tapped.audioUrl.isNullOrBlank()) {
                 _uiState.update {
                     it.copy(message = "《${tapped.title}》为付费或已下架内容，暂无公开播放地址")
@@ -495,7 +505,7 @@ class DiscoverViewModel @Inject constructor(
                 coverUrl = track.coverUrl ?: album?.coverUrl
             )
             if (ready.audioUrl.isNullOrBlank() || ready.id.startsWith("plugin:")) {
-                val resolved = runCatching { resolvePlayMedia(_uiState.value.sourcePlatform, ready) }.getOrNull()
+                val resolved = runCatching { resolvePlayMedia(ready) }.getOrNull()
                 if (resolved == null || resolved.url.isBlank()) {
                     _uiState.update { it.copy(message = "《${track.title}》暂无公开音源，无法下载") }
                     return@launch
@@ -536,7 +546,6 @@ class DiscoverViewModel @Inject constructor(
     }
 
     private suspend fun downloadBatch(items: List<PlayableItem>) {
-        val platform = _uiState.value.sourcePlatform
         val album = _uiState.value.selectedAlbum
         val statuses = _uiState.value.downloads
         var started = 0
@@ -556,7 +565,7 @@ class DiscoverViewModel @Inject constructor(
                 coverUrl = track.coverUrl ?: album?.coverUrl
             )
             if (ready.audioUrl.isNullOrBlank() || ready.id.startsWith("plugin:")) {
-                val resolved = runCatching { resolvePlayMedia(platform, ready) }.getOrNull()
+                val resolved = runCatching { resolvePlayMedia(ready) }.getOrNull()
                 if (resolved == null || resolved.url.isBlank()) {
                     skipped++
                     continue
@@ -639,54 +648,92 @@ class DiscoverViewModel @Inject constructor(
     // 内容源分发
     // ---------------------------------------------------------------------
 
+    private enum class DetailSource { XIMALAYA, BILIBILI, RSS }
+
+    private fun detailSourceOf(collectionId: String): DetailSource = when {
+        collectionId.startsWith(BILI_PREFIX) -> DetailSource.BILIBILI
+        collectionId.startsWith(RSS_PREFIX) -> DetailSource.RSS
+        else -> DetailSource.XIMALAYA
+    }
+
     private suspend fun currentHot(platform: SourcePlatform): List<ContentCollection> = when (platform) {
-        SourcePlatform.XIMALAYA -> ximalayaRepository.hotAlbums()
-        SourcePlatform.BILIBILI -> bilibiliRepository.hotAudiobooks()
-        // 其他来源：RSS 订阅 + 已导入插件源的分类首屏书籍
-        SourcePlatform.OTHER -> otherSourcesRepository.hotCollections()
+        SourcePlatform.BUILTIN -> when (_uiState.value.builtinFilter) {
+            BUILTIN_FILTER_XIMALAYA -> ximalayaRepository.hotAlbums()
+            BUILTIN_FILTER_BILIBILI -> bilibiliRepository.hotAudiobooks()
+            else -> hotBuiltinAll()
+        }
+        SourcePlatform.PLUGIN -> otherSourcesRepository.hotPluginCollections()
+        SourcePlatform.RSS -> otherSourcesRepository.hotRssCollections()
+    }
+
+    private suspend fun hotBuiltinAll(): List<ContentCollection> = coroutineScope {
+        val xima = async { runCatching { ximalayaRepository.hotAlbums() } }
+        val bili = async { runCatching { bilibiliRepository.hotAudiobooks() } }
+        val xResult = xima.await()
+        val bResult = bili.await()
+        if (xResult.isFailure && bResult.isFailure) throw (xResult.exceptionOrNull() ?: IllegalStateException("内置资源加载失败"))
+        val xList = xResult.getOrDefault(emptyList()).map { album ->
+            album.copy(category = listOfNotNull("喜马拉雅", album.category?.substringBefore(',')).joinToString(" · "))
+        }
+        val bList = bResult.getOrDefault(emptyList()).map { album ->
+            album.copy(category = listOfNotNull("哔哩哔哩", album.category?.substringBefore(',')).joinToString(" · "))
+        }
+        (xList + bList).distinctBy { it.id }
     }
 
     private suspend fun currentSearch(platform: SourcePlatform, keyword: String): List<ContentCollection> = when (platform) {
-        SourcePlatform.XIMALAYA -> ximalayaRepository.searchAlbums(keyword)
-        SourcePlatform.BILIBILI -> bilibiliRepository.searchAudiobooks(keyword)
-        SourcePlatform.OTHER -> otherSourcesRepository.search(keyword)
+        SourcePlatform.BUILTIN -> when (_uiState.value.builtinFilter) {
+            BUILTIN_FILTER_XIMALAYA -> ximalayaRepository.searchAlbums(keyword)
+            BUILTIN_FILTER_BILIBILI -> bilibiliRepository.searchAudiobooks(keyword)
+            else -> searchBuiltinAll(keyword)
+        }
+        SourcePlatform.PLUGIN -> otherSourcesRepository.searchPlugins(keyword)
+        SourcePlatform.RSS -> otherSourcesRepository.searchRss(keyword)
     }
 
-    private suspend fun currentDetail(collectionId: String): ContentCollection? = when (platformOf(collectionId)) {
-        SourcePlatform.BILIBILI -> bilibiliRepository.collectionDetail(rawId(collectionId, BILI_PREFIX))
-        SourcePlatform.OTHER -> otherSourcesRepository.feedDetail(rawId(collectionId, RSS_PREFIX))
-        SourcePlatform.XIMALAYA -> ximalayaRepository.albumDetail(collectionId)
+    private suspend fun searchBuiltinAll(keyword: String): List<ContentCollection> = coroutineScope {
+        val xima = async { runCatching { ximalayaRepository.searchAlbums(keyword) } }
+        val bili = async { runCatching { bilibiliRepository.searchAudiobooks(keyword) } }
+        val xResult = xima.await()
+        val bResult = bili.await()
+        if (xResult.isFailure && bResult.isFailure) throw (xResult.exceptionOrNull() ?: IllegalStateException("内置资源搜索失败"))
+        val xList = xResult.getOrDefault(emptyList()).map { album ->
+            album.copy(category = listOfNotNull("喜马拉雅", album.category?.substringBefore(',')).joinToString(" · "))
+        }
+        val bList = bResult.getOrDefault(emptyList()).map { album ->
+            album.copy(category = listOfNotNull("哔哩哔哩", album.category?.substringBefore(',')).joinToString(" · "))
+        }
+        (xList + bList).distinctBy { it.id }
+    }
+
+    private suspend fun currentDetail(collectionId: String): ContentCollection? = when (detailSourceOf(collectionId)) {
+        DetailSource.BILIBILI -> bilibiliRepository.collectionDetail(rawId(collectionId, BILI_PREFIX))
+        DetailSource.RSS -> otherSourcesRepository.feedDetail(rawId(collectionId, RSS_PREFIX))
+        DetailSource.XIMALAYA -> ximalayaRepository.albumDetail(collectionId)
     }
 
     private suspend fun currentTracks(
-        platform: SourcePlatform,
         collectionId: String,
         page: Int
-    ): List<PlayableItem> = when (platform) {
-        SourcePlatform.XIMALAYA -> ximalayaRepository.albumTracks(collectionId, page)
-        SourcePlatform.BILIBILI -> bilibiliRepository.chapters(rawId(collectionId, BILI_PREFIX))
-        SourcePlatform.OTHER -> otherSourcesRepository.feedItems(rawId(collectionId, RSS_PREFIX))
+    ): List<PlayableItem> = when (detailSourceOf(collectionId)) {
+        DetailSource.XIMALAYA -> ximalayaRepository.albumTracks(collectionId, page)
+        DetailSource.BILIBILI -> bilibiliRepository.chapters(rawId(collectionId, BILI_PREFIX))
+        DetailSource.RSS -> otherSourcesRepository.feedItems(rawId(collectionId, RSS_PREFIX))
     }
 
-    private suspend fun resolvePlayMedia(platform: SourcePlatform, track: PlayableItem): ResolvedAudio? = when (platform) {
-        SourcePlatform.XIMALAYA -> ximalayaRepository.playUrl(track.platformItemId ?: track.id)
+    private suspend fun resolvePlayMedia(track: PlayableItem): ResolvedAudio? = when (detailSourceOf(track.collectionId)) {
+        DetailSource.XIMALAYA -> ximalayaRepository.playUrl(track.platformItemId ?: track.id)
             ?.takeIf { it.isNotBlank() }?.let { ResolvedAudio(it) }
-        SourcePlatform.BILIBILI -> bilibiliRepository.playUrl(
+        DetailSource.BILIBILI -> bilibiliRepository.playUrl(
             rawId(track.collectionId, BILI_PREFIX),
             track.platformItemId ?: rawId(track.id, BILI_PREFIX)
         )?.takeIf { it.isNotBlank() }?.let { ResolvedAudio(it) }
-        SourcePlatform.OTHER -> when {
+        DetailSource.RSS -> when {
             track.id.startsWith("plugin:") -> otherSourcesRepository.resolveAudio(track)
             else -> track.audioUrl?.takeIf { it.isNotBlank() }?.let {
                 ResolvedAudio(it, track.audioHeaders.orEmpty())
             }
         }
-    }
-
-    private fun platformOf(collectionId: String): SourcePlatform = when {
-        collectionId.startsWith(BILI_PREFIX) -> SourcePlatform.BILIBILI
-        collectionId.startsWith(RSS_PREFIX) -> SourcePlatform.OTHER
-        else -> SourcePlatform.XIMALAYA
     }
 
     private fun rawId(id: String, prefix: String): String = id.removePrefix(prefix)
@@ -696,9 +743,9 @@ class DiscoverViewModel @Inject constructor(
         const val RSS_PREFIX = "rss:"
 
         private fun sourceLabel(platform: SourcePlatform): String = when (platform) {
-            SourcePlatform.XIMALAYA -> "喜马拉雅"
-            SourcePlatform.BILIBILI -> "哔哩哔哩"
-            SourcePlatform.OTHER -> "其他来源"
+            SourcePlatform.BUILTIN -> "内置资源"
+            SourcePlatform.PLUGIN -> "外置插件"
+            SourcePlatform.RSS -> "RSS 订阅"
         }
 
         const val TRACK_PAGE_SIZE = 30

@@ -6,6 +6,8 @@ import com.freelist.common.Result
 import com.freelist.common.displayMessage
 import com.freelist.domain.model.DownloadStatus
 import com.freelist.domain.model.InstalledPlugin
+import com.freelist.domain.model.PluginBookSource
+import com.freelist.domain.model.PluginSourceHealth
 import com.freelist.domain.model.RssFeed
 import com.freelist.domain.repository.AppSettingsRepository
 import com.freelist.domain.repository.DownloadRepository
@@ -15,12 +17,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 
 data class ContentManagementUiState(
     val feeds: List<RssFeed> = emptyList(),
     val plugins: List<InstalledPlugin> = emptyList(),
+    val pluginSources: List<PluginBookSource> = emptyList(),
+    val isCheckingSources: Boolean = false,
     val isBusy: Boolean = false,
     val message: String? = null,
     val isError: Boolean = false,
@@ -51,6 +60,14 @@ class ContentManagementViewModel @Inject constructor(
             otherSourcesRepository.observePlugins().collect { plugins ->
                 _uiState.update { it.copy(plugins = plugins) }
             }
+        }
+        viewModelScope.launch {
+            otherSourcesRepository.observePluginSources().collect { sources ->
+                _uiState.update { state -> state.copy(pluginSources = sources) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            otherSourcesRepository.getPluginSources()
         }
         viewModelScope.launch {
             downloadRepository.observeAllDownloads().collect { downloads ->
@@ -149,22 +166,6 @@ class ContentManagementViewModel @Inject constructor(
         }
     }
 
-    fun importPlugin(content: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, message = null, isError = false) }
-            when (val result = otherSourcesRepository.importPlugin(content)) {
-                is Result.Success -> _uiState.update {
-                    it.copy(isBusy = false, message = "插件导入完成：成功导入 ${result.data} 个订阅源", isError = false)
-                }
-
-                is Result.Failure -> _uiState.update {
-                    it.copy(isBusy = false, message = result.error.displayMessage(), isError = true)
-                }
-            }
-        }
-    }
-
-    /** 导入本地 ZIP 插件包（ShunSources 的 manifest.json + JS 脚本）或旧 JSON feeds 插件 */
     fun importPluginBytes(bytes: ByteArray, fallbackName: String?) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, message = null, isError = false) }
@@ -200,6 +201,67 @@ class ContentManagementViewModel @Inject constructor(
         viewModelScope.launch {
             otherSourcesRepository.removePlugin(plugin.id)
             _uiState.update { it.copy(message = "已移除插件「${plugin.name}」", isError = false) }
+        }
+    }
+
+    fun loadPluginSources() {
+        viewModelScope.launch(Dispatchers.IO) {
+            otherSourcesRepository.getPluginSources()
+        }
+    }
+
+    fun setPluginSourceEnabled(sourceId: String, enabled: Boolean) {
+        otherSourcesRepository.setPluginSourceEnabled(sourceId, enabled)
+    }
+
+    fun disablePluginSources(sourceIds: List<String>) {
+        if (sourceIds.isEmpty()) return
+        otherSourcesRepository.setPluginSourcesEnabled(sourceIds, false)
+        showMessage("已停用 ${sourceIds.size} 个书源", isError = false)
+    }
+
+    fun removePluginSource(sourceId: String) {
+        otherSourcesRepository.removePluginSource(sourceId)
+        showMessage("已移除该书源；重新导入插件包可恢复", isError = false)
+    }
+
+    fun checkPluginSource(sourceId: String) {
+        if (_uiState.value.pluginSources.firstOrNull { it.id == sourceId }?.health == PluginSourceHealth.CHECKING) return
+        viewModelScope.launch {
+            val result = runCatching { otherSourcesRepository.checkPluginSource(sourceId) }
+            result.exceptionOrNull()?.let { showMessage("检测失败：${it.message}", isError = true) }
+        }
+    }
+
+    fun checkAllPluginSources() {
+        if (_uiState.value.isCheckingSources) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingSources = true, message = null) }
+            val sources = otherSourcesRepository.getPluginSources()
+            if (sources.isEmpty()) {
+                _uiState.update { it.copy(isCheckingSources = false) }
+                showMessage("请先从文件或网址导入插件", isError = true)
+                return@launch
+            }
+            val semaphore = Semaphore(5)
+            coroutineScope {
+                sources.map { source ->
+                    async {
+                        semaphore.withPermit {
+                            runCatching { otherSourcesRepository.checkPluginSource(source.id) }
+                        }
+                    }
+                }.awaitAll()
+            }
+            val latest = otherSourcesRepository.getPluginSources()
+            val healthy = latest.count { it.health == PluginSourceHealth.HEALTHY }
+            val slow = latest.count { it.health == PluginSourceHealth.SLOW }
+            val failed = latest.count { it.health == PluginSourceHealth.FAILED }
+            _uiState.update { it.copy(isCheckingSources = false) }
+            showMessage(
+                "检测完成：正常 $healthy · 高延迟 $slow · 失效 $failed",
+                isError = failed > 0 && healthy == 0
+            )
         }
     }
 

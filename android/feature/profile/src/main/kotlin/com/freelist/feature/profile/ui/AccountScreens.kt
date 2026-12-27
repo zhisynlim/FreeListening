@@ -34,9 +34,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,91 +65,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 账号和内容页（二级界面）：分段展示账号登录与本地导入的内容源 */
 @Composable
-internal fun AccountScreen(
-    state: AccountUiState,
-    onBack: () -> Unit,
-    onOpenPlatform: (AccountPlatform) -> Unit,
-    contentViewModel: ContentManagementViewModel = hiltViewModel()
-) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        SettingsTopBar(title = "账号和内容", onBack = onBack)
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = {
-                    Text(
-                        text = "账号",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = {
-                    Text(
-                        text = "内容源",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
-            )
-        }
-        if (selectedTab == 0) {
-            AccountTabBody(
-                state = state,
-                onOpenPlatform = onOpenPlatform,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            ContentManagementBody(
-                viewModel = contentViewModel,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountTabBody(
-    state: AccountUiState,
-    onOpenPlatform: (AccountPlatform) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "登录喜马拉雅或哔哩哔哩账号后，可收听对应的会员 / 个人内容。凭据仅保存在本机，开启「坚果云同步」后可恢复到其他设备。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-
-        AccountPlatform.entries.forEach { platform ->
-            val account = state.stateOf(platform)
-            PlatformCard(account = account, onClick = { onOpenPlatform(platform) })
-        }
-
-        Spacer(Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun PlatformCard(
+internal fun PlatformCard(
     account: AccountState,
     onClick: () -> Unit
 ) {

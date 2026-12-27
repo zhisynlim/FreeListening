@@ -3,8 +3,22 @@ package com.freelist.domain.model
 /** 内容来源类型 */
 enum class SourceType { RSS, LOCAL, EXTERNAL_PLATFORM }
 
-/** 外部平台标识（发现页可切换的内容源；OTHER = RSS / OPML / 插件等「其他来源」） */
-enum class SourcePlatform { XIMALAYA, BILIBILI, OTHER }
+/** 发现页顶层内容来源：内置资源（喜马拉雅 + 哔哩哔哩）、外置插件、RSS 订阅 */
+enum class SourcePlatform {
+    BUILTIN,
+    PLUGIN,
+    RSS;
+
+    companion object {
+        /** 兼容旧版持久化键：XIMALAYA / BILIBILI / OTHER 映射到新的三源分类 */
+        fun fromPersistedKey(value: String?): SourcePlatform = when (value) {
+            "BUILTIN", "XIMALAYA", "BILIBILI" -> BUILTIN
+            "PLUGIN" -> PLUGIN
+            "RSS", "OTHER" -> RSS
+            else -> BUILTIN
+        }
+    }
+}
 
 /** 可播放条目类型 */
 enum class ItemType { EPISODE, CHAPTER }
@@ -182,5 +196,23 @@ data class InstalledPlugin(
     val description: String?,
     val sourceCount: Int,
     val enabledSourceCount: Int
+)
+
+/** 插件书源最近一次健康检测结果 */
+enum class PluginSourceHealth { UNCHECKED, CHECKING, HEALTHY, SLOW, FAILED }
+
+/** 插件包中的单个听书源（供插件管理页展示、启停与检测） */
+data class PluginBookSource(
+    val id: String,
+    val pluginId: String,
+    val pluginName: String,
+    val name: String,
+    val url: String,
+    val group: String,
+    val capabilityTags: String,
+    val enabled: Boolean,
+    val health: PluginSourceHealth = PluginSourceHealth.UNCHECKED,
+    val latencyMs: Long? = null,
+    val message: String? = null
 )
 

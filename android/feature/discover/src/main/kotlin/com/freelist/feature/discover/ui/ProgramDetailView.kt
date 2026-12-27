@@ -168,7 +168,7 @@ fun ProgramDetailView(
     val trackHeaderCount = if (showSearch) 7 else 6
 
     LaunchedEffect(album.id) {
-        if (state.sourcePlatform == SourcePlatform.XIMALAYA) {
+        if (!album.id.startsWith("bili:") && !album.id.startsWith("rss:")) {
             viewModel.ensureAllTracksLoaded()
         }
     }
@@ -701,7 +701,7 @@ private fun ProgramHeader(state: DiscoverUiState) {
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             ) {
                 Text(
-                    text = programSourceLabel(state.sourcePlatform),
+                    text = programSourceLabel(album),
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
@@ -1084,10 +1084,11 @@ private fun formatBookmarkPosition(positionMs: Long): String {
 private fun formatBookmarkDate(timestamp: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
 
-private fun programSourceLabel(platform: SourcePlatform): String = when (platform) {
-    SourcePlatform.XIMALAYA -> "喜马拉雅"
-    SourcePlatform.BILIBILI -> "哔哩哔哩"
-    SourcePlatform.OTHER -> "其他来源"
+private fun programSourceLabel(album: ContentCollection): String = when {
+    album.id.startsWith("bili:") -> "哔哩哔哩"
+    album.id.startsWith("rss:pluginbook:") -> "外置插件"
+    album.id.startsWith("rss:") -> "RSS 订阅"
+    else -> "喜马拉雅"
 }
 
 private fun formatListenedPosition(positionMs: Long): String {

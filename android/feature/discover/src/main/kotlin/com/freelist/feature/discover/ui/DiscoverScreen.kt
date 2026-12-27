@@ -124,11 +124,18 @@ private fun DiscoverListView(
     val showingSearch = state.searchResults != null
     val albums = state.searchResults.orEmpty().ifEmpty { state.platformAlbums }
 
-    val categories = remember(albums) {
-        albums.flatMap { it.category.orEmpty().split(",", "，") }
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
+    val categories = remember(albums, state.sourcePlatform, state.builtinFilter) {
+        if (state.sourcePlatform == SourcePlatform.RSS ||
+            (state.sourcePlatform == SourcePlatform.BUILTIN && state.builtinFilter == BUILTIN_FILTER_ALL)
+        ) {
+            emptyList()
+        } else {
+            albums.flatMap { it.category.orEmpty().split(",", "，") }
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != "RSS" }
+                .distinct()
+                .take(24)
+        }
     }
     val filtered = albums.filter { item ->
         category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
@@ -160,7 +167,7 @@ private fun DiscoverListView(
                             modifier = Modifier.padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
                         ) {
                             Text(
-                                text = sourceTitle(state),
+                                text = sourceLabel(state.sourcePlatform),
                                 // 来源名在 headlineSmall 基础上缩小 20%（24sp → 19.2sp）
                                 style = MaterialTheme.typography.headlineSmall.copy(fontSize = 19.2.sp, lineHeight = 25.sp),
                                 fontWeight = FontWeight.SemiBold,
@@ -177,7 +184,7 @@ private fun DiscoverListView(
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         SourcePlatform.entries.forEach { platform ->
                             DropdownMenuItem(
-                                text = { Text(if (platform == state.sourcePlatform) sourceTitle(state) else sourceLabel(platform)) },
+                                text = { Text(sourceLabel(platform)) },
                                 onClick = {
                                     viewModel.setSource(platform)
                                     category = ""
@@ -215,13 +222,44 @@ private fun DiscoverListView(
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     placeholder = {
                         Text(
-                            if (state.sourcePlatform == SourcePlatform.OTHER) "搜索已导入的订阅源"
-                            else "搜索${sourceLabel(state.sourcePlatform)}内容"
+                            when (state.sourcePlatform) {
+                                SourcePlatform.BUILTIN -> when (state.builtinFilter) {
+                                    BUILTIN_FILTER_XIMALAYA -> "搜索喜马拉雅"
+                                    BUILTIN_FILTER_BILIBILI -> "搜索哔哩哔哩"
+                                    else -> "搜索喜马拉雅、哔哩哔哩"
+                                }
+                                SourcePlatform.PLUGIN -> "搜索外置插件书源"
+                                SourcePlatform.RSS -> "搜索 RSS 订阅"
+                            }
                         )
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { viewModel.search() })
                 )
+            }
+        }
+
+        if (state.sourcePlatform == SourcePlatform.BUILTIN && !showingSearch) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        BUILTIN_FILTER_ALL to "全部",
+                        BUILTIN_FILTER_XIMALAYA to "喜马拉雅",
+                        BUILTIN_FILTER_BILIBILI to "哔哩哔哩"
+                    ).forEach { (key, label) ->
+                        CategoryChip(
+                            label = label,
+                            selected = state.builtinFilter == key,
+                            onClick = {
+                                category = ""
+                                viewModel.setBuiltinFilter(key)
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -270,9 +308,11 @@ private fun DiscoverListView(
             if (!state.isLoadingPlatform && platformError == null && filtered.isEmpty()) {
                 item {
                     EmptyHint(
-                        if (state.sourcePlatform == SourcePlatform.OTHER)
-                            "还没有导入内容源，请前往「设置 → 内容管理」添加 RSS / OPML 或插件"
-                        else "暂时没有获取到${sourceLabel(state.sourcePlatform)}推荐内容"
+                        when (state.sourcePlatform) {
+                            SourcePlatform.RSS -> "还没有订阅内容，请到「设置 → 书源管理 → RSS 订阅」添加 RSS 或导入 OPML"
+                            SourcePlatform.PLUGIN -> "暂无插件书籍，请到「设置 → 书源管理 → 插件管理」导入插件并确认书源已启用"
+                            SourcePlatform.BUILTIN -> "暂时没有获取到内置资源推荐内容"
+                        }
                     )
                 }
             }
@@ -607,18 +647,9 @@ private fun EmptyHint(text: String) {
 }
 
 private fun sourceLabel(platform: SourcePlatform): String = when (platform) {
-    SourcePlatform.XIMALAYA -> "喜马拉雅"
-    SourcePlatform.BILIBILI -> "哔哩哔哩"
-    SourcePlatform.OTHER -> "其他来源"
-}
-
-/** 页面标题处的来源名：其他来源优先显示导入的插件源名（如某某插件） */
-private fun sourceTitle(state: DiscoverUiState): String {
-    if (state.sourcePlatform != SourcePlatform.OTHER) return sourceLabel(state.sourcePlatform)
-    val plugins = state.subscribedCollections
-        .mapNotNull { it.category?.trim()?.takeIf { name -> name.isNotBlank() && name != "RSS" } }
-        .distinct()
-    return plugins.singleOrNull() ?: "其他来源"
+    SourcePlatform.BUILTIN -> "内置资源"
+    SourcePlatform.PLUGIN -> "外置插件"
+    SourcePlatform.RSS -> "RSS 订阅"
 }
 
 /** 书籍信息行：连载中 / 已完结 · 共 N 集 / 已更新至 N 集 · 免费 / 付费 */
