@@ -2,6 +2,7 @@ package com.freelist.feature.profile.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import com.freelist.common.Result
 import com.freelist.common.displayMessage
 import com.freelist.domain.model.DownloadStatus
