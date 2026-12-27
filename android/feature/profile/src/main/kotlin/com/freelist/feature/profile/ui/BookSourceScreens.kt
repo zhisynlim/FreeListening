@@ -341,50 +341,29 @@ internal fun PluginManagementScreen(
             if (sources.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 第一行：功能操作（与第二行 chips 同字号、同高度，四个按钮等宽一行排开）
-                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = viewModel::checkAllPluginSources,
-                                    enabled = !state.isCheckingSources,
-                                    modifier = Modifier.weight(1f).height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
-                                ) {
-                                    Text(if (state.isCheckingSources) "检测中" else "检测全部", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = { viewModel.disablePluginSources(failedSources.map { it.id }) },
-                                    enabled = !state.isCheckingSources && failedSources.isNotEmpty(),
-                                    modifier = Modifier.weight(1f).height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
-                                ) {
-                                    Text("停用失效", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = { viewModel.disablePluginSources(slowSources.map { it.id }) },
-                                    enabled = !state.isCheckingSources && slowSources.isNotEmpty(),
-                                    modifier = Modifier.weight(1f).height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
-                                ) {
-                                    Text("停用高延迟", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = { showBatchDeleteConfirm = true },
-                                    enabled = state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources,
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.weight(1f).height(32.dp),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp)
-                                ) {
-                                    Text("删除所选", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                                }
+                        // 第一行：功能操作（与第二行完全相同的 FilterChip 样式与自然宽度，放不下可横向滑动）
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SourceFilterChip(
+                                label = if (state.isCheckingSources) "检测中…" else "检测全部",
+                                selected = false,
+                                onClick = viewModel::checkAllPluginSources
+                            )
+                            SourceFilterChip(label = "停用失效", selected = false) {
+                                if (!state.isCheckingSources) viewModel.disablePluginSources(failedSources.map { it.id })
                             }
+                            SourceFilterChip(label = "停用高延迟", selected = false) {
+                                if (!state.isCheckingSources) viewModel.disablePluginSources(slowSources.map { it.id })
+                            }
+                            SourceFilterChip(
+                                label = "删除所选",
+                                selected = false,
+                                labelColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                onClick = { if (state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources) showBatchDeleteConfirm = true }
+                            )
                         }
 
                         // 第二行：书源分类筛选 + 高延迟阈值自定义
@@ -584,12 +563,26 @@ internal fun PluginManagementScreen(
 }
 
 @Composable
-private fun SourceFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SourceFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    labelColor: Color = Color.Unspecified
+) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
         FilterChip(
             selected = selected,
             onClick = onClick,
-            label = { Text(label, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false) },
+            label = {
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = labelColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
             modifier = Modifier.height(32.dp)
         )
     }

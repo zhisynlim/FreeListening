@@ -197,85 +197,83 @@ fun ProgramDetailView(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 4.dp)
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回上一级")
-            }
             Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.align(Alignment.CenterStart)
             ) {
-                state.selectedAlbum?.let { current ->
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ) {
-                        Text(
-                            text = programSourceLabel(current),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回上一级")
                 }
             }
-            IconButton(onClick = viewModel::toggleSelectedBookshelf) {
-                Icon(
-                    imageVector = if (inBookshelf) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    contentDescription = if (inBookshelf) "移出书架" else "加入书架",
-                    tint = if (inBookshelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            state.selectedAlbum?.let { current ->
+                Text(
+                    text = programSourceLabel(current),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             }
-            Box {
-                IconButton(onClick = { moreExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多功能")
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = viewModel::toggleSelectedBookshelf) {
+                    Icon(
+                        imageVector = if (inBookshelf) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = if (inBookshelf) "移出书架" else "加入书架",
+                        tint = if (inBookshelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (downloadStarted) "下载进度 $overallDownloadPercent%" else "下载全部章节") },
-                        leadingIcon = {
-                            Icon(
-                                if (downloadStarted) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                                null
-                            )
-                        },
-                        onClick = {
-                            moreExpanded = false
-                            if (downloadStarted) showDownloadProgress = true else showConfirmDownloadAll = true
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("按区间下载") },
-                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
-                        onClick = {
-                            moreExpanded = false
-                            showRangeDialog = true
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("书签") },
-                        leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null) },
-                        onClick = {
-                            moreExpanded = false
-                            showBookmarks = true
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("刷新官方节目信息") },
-                        leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                        onClick = {
-                            moreExpanded = false
-                            viewModel.refreshSelectedAlbum()
-                        }
-                    )
+                Box {
+                    IconButton(onClick = { moreExpanded = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多功能")
+                    }
+                    DropdownMenu(expanded = moreExpanded, onDismissRequest = { moreExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (downloadStarted) "下载进度 $overallDownloadPercent%" else "下载全部章节") },
+                            leadingIcon = {
+                                Icon(
+                                    if (downloadStarted) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                    null
+                                )
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                if (downloadStarted) showDownloadProgress = true else showConfirmDownloadAll = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("按区间下载") },
+                            leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                            onClick = {
+                                moreExpanded = false
+                                showRangeDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("书签") },
+                            leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null) },
+                            onClick = {
+                                moreExpanded = false
+                                showBookmarks = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刷新官方节目信息") },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                            onClick = {
+                                moreExpanded = false
+                                viewModel.refreshSelectedAlbum()
+                            }
+                        )
+                    }
                 }
             }
         }

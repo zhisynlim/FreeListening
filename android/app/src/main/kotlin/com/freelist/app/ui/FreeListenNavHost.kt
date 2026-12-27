@@ -90,12 +90,12 @@ private val TAB_ROUTES = setOf(LibraryRoute.ROUTE, DiscoverRoute.ROUTE, ProfileR
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(): Boolean =
     initialState.destination.route in TAB_ROUTES && targetState.destination.route in TAB_ROUTES
 
+/** 底栏 Tab 切换遵循 M3 干净切换：底层页面保持不透明，新页面轻淡入覆盖，不叠化旧页避免重影 */
 private val tabEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    fadeIn(tween(220, delayMillis = 90, easing = FastOutSlowInEasing)) +
-        scaleIn(tween(220, delayMillis = 90, easing = FastOutSlowInEasing), initialScale = 0.98f)
+    fadeIn(tween(180, easing = FastOutSlowInEasing))
 }
 private val tabExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    fadeOut(tween(90, easing = FastOutSlowInEasing))
+    ExitTransition.None
 }
 
 /** 页面前进：右滑进入、底层保持不透明（不使用淡入淡出） */
@@ -112,7 +112,7 @@ private val popEnterTransition: AnimatedContentTransitionScope<NavBackStackEntry
 }
 private val popExitTransition: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     if (isTabSwitch()) {
-        tabExit()
+        ExitTransition.None
     } else {
         scaleOut(
             animationSpec = tween(300, easing = FastOutSlowInEasing),
