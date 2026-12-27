@@ -576,17 +576,23 @@ internal fun RssSubscriptionScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "添加播客订阅",
+                            text = "订阅播客 / RSS",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "支持小宇宙 / Apple 播客分享链接（含带文字的分享口令）、网页 RSS 自动发现与 OPML 导入",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = rssUrl,
                             onValueChange = { rssUrl = it },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            label = { Text("RSS / Atom 链接") }
+                            label = { Text("RSS 链接 / 播客分享链接") },
+                            placeholder = { Text("粘贴小宇宙、Apple 播客分享链接或 RSS 地址") },
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -596,7 +602,7 @@ internal fun RssSubscriptionScreen(
                                 },
                                 enabled = !state.isBusy && rssUrl.isNotBlank()
                             ) {
-                                Text("订阅 RSS")
+                                Text(if (state.isBusy) "订阅中…" else "添加订阅")
                             }
                             OutlinedButton(
                                 onClick = { opmlPicker.launch(arrayOf("*/*")) },
@@ -616,7 +622,7 @@ internal fun RssSubscriptionScreen(
             item {
                 SettingsSectionHeader(
                     title = "已订阅内容源（${state.feeds.size}）",
-                    subtitle = "已订阅播客会显示在发现页「RSS 订阅」来源中，下拉即可刷新订阅内容。"
+                    subtitle = "可直接粘贴小宇宙播客/单集分享链接（优先匹配官方完整 RSS，无官方源时收录最新公开单集）、Apple 播客分享链接或 RSS 链接。"
                 )
             }
 

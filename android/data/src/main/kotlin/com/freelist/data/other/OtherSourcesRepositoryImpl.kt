@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.MessageDigest
@@ -46,6 +47,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private val pluginManager: PluginManager
 ) : OtherSourcesRepository {
 
+    private val shareLinkResolver = ShareLinkResolver(client)
     private val pluginBookCache = ConcurrentHashMap<String, PluginBook>()
 
     init {
@@ -70,13 +72,25 @@ class OtherSourcesRepositoryImpl @Inject constructor(
             feeds.map { it.toDomain(itemCount = counts[it.id] ?: 0) }
         }
 
-    override suspend fun addFeed(url: String): Result<RssFeed> = addFeedInternal(url, pluginName = null)
+    override suspend fun addFeed(url: String): Result<RssFeed> = withContext(Dispatchers.IO) {
+        val target = try {
+            shareLinkResolver.resolveOrNull(url)
+        } catch (t: Throwable) {
+            return@withContext Result.Failure(AppError.Remote("分享链接转换失败：${t.message ?: "网络异常"}"))
+        }
+        addFeedInternal(target?.url ?: url, pluginName = null)
+    }
 
     private suspend fun addFeedInternal(url: String, pluginName: String?): Result<RssFeed> = withContext(Dispatchers.IO) {
         val normalized = normalizeUrl(url)
-        if (normalized == null) return@withContext Result.Failure(AppError.Remote("请输入有效的 RSS / Atom 链接"))
+        if (normalized == null) return@withContext Result.Failure(AppError.Remote("请输入有效的 RSS / Atom 或分享链接"))
         try {
-            val parsed = fetchAndParse(normalized)
+            val parsed = if (normalized.startsWith(ShareLinkResolver.XYZ_SCHEME)) {
+                FeedParser.parse(shareLinkResolver.buildSyntheticRssXml(normalized))
+                    ?: throw IllegalStateException("小宇宙播客暂未返回公开可订阅的单集")
+            } else {
+                fetchAndParse(normalized, allowDiscovery = true)
+            }
             if (parsed.items.isEmpty()) return@withContext Result.Failure(AppError.Remote("未解析到任何单集，请确认是有效的播客 RSS 地址"))
             val existing = rssDao.getFeedByUrl(normalized)
             val id = existing?.id ?: UUID.nameUUIDFromBytes(normalized.toByteArray()).toString()
@@ -373,7 +387,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
 
     // ---------------------------------------------------------------------
 
-    private fun fetchAndParse(url: String): FeedParser.ParsedFeed {
+    private fun fetchAndParse(url: String, allowDiscovery: Boolean = false): FeedParser.ParsedFeed {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) FreeListening RSS Reader")
@@ -383,7 +397,16 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
             val body = response.body?.string().orEmpty()
-            return FeedParser.parse(body) ?: throw IllegalStateException("未解析到播客单集，请确认输入的是 RSS / Atom 订阅链接而不是网页链接")
+            FeedParser.parse(body)?.let { return it }
+            if (allowDiscovery) {
+                val rssHref = discoverRssFeedLink(body, url)
+                if (!rssHref.isNullOrBlank() && rssHref != url) {
+                    return runCatching { fetchAndParse(rssHref, allowDiscovery = false) }.getOrElse {
+                        throw IllegalStateException("网页中的 RSS 源不可用：${it.message}")
+                    }
+                }
+            }
+            throw IllegalStateException("未解析到播客单集；如果是小宇宙或 Apple 播客分享链接，请直接粘贴完整链接")
         }
     }
 
@@ -407,8 +430,27 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         return urls.toList()
     }
 
+    private fun discoverRssFeedLink(html: String, pageUrl: String): String? {
+        val base = pageUrl.toHttpUrlOrNull() ?: return null
+        val linkTags = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }
+        for (tag in linkTags) {
+            val type = Regex("type\\s*=\\s*['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
+                .find(tag)?.groupValues?.get(1).orEmpty()
+            if (type.contains("rss", true) || type.contains("atom", true) || type.contains("xml", true)) {
+                val href = Regex("href\\s*=\\s*['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
+                    .find(tag)?.groupValues?.get(1)?.trim()
+                if (!href.isNullOrBlank()) {
+                    val resolved = base.resolve(href)?.toString()
+                    if (resolved != null) return resolved
+                }
+            }
+        }
+        return null
+    }
+
     private fun normalizeUrl(raw: String): String? {
         var url = raw.trim()
+        if (url.startsWith(ShareLinkResolver.XYZ_SCHEME)) return url
         if (url.isEmpty()) return null
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
             url = "https://$url"
