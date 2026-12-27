@@ -274,7 +274,6 @@ internal fun PluginManagementScreen(
                                 SettingsDivider()
                                 ListItem(
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                                     headlineContent = {
                                         Text(
                                             text = "${plugin.name} v${plugin.version}",

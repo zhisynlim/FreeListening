@@ -132,6 +132,10 @@ class ContentManagementViewModel @Inject constructor(
         _uiState.update { it.copy(message = null) }
     }
 
+    private fun showMessage(message: String, isError: Boolean) {
+        _uiState.update { it.copy(message = message, isError = isError) }
+    }
+
     fun reportError(message: String) {
         _uiState.update { it.copy(isBusy = false, message = message, isError = true) }
     }

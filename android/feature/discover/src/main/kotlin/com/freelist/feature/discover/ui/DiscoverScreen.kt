@@ -122,7 +122,7 @@ private fun DiscoverListView(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val showingSearch = state.searchResults != null
-    val albums = state.searchResults.orEmpty().ifEmpty { state.platformAlbums }
+    val albums = state.searchResults ?: state.platformAlbums
 
     val categories = remember(albums, state.sourcePlatform, state.builtinFilter) {
         if (state.sourcePlatform == SourcePlatform.RSS ||
