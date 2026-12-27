@@ -58,6 +58,8 @@ interface OtherSourcesRepository {
     fun setPluginSourceEnabled(sourceId: String, enabled: Boolean)
     fun setPluginSourcesEnabled(sourceIds: List<String>, enabled: Boolean)
     fun removePluginSource(sourceId: String)
+    fun getPluginSlowThresholdMs(): Long
+    fun setPluginSlowThresholdMs(ms: Long)
 
     /** RSS 订阅发现页首屏：已订阅播客合集 */
     suspend fun hotRssCollections(): List<ContentCollection>

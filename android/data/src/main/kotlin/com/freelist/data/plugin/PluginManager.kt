@@ -351,6 +351,28 @@ class PluginManager @Inject constructor(
         }
     }
 
+    fun getSlowThresholdMs(): Long =
+        prefs.getLong(KEY_SLOW_THRESHOLD_MS, SLOW_SOURCE_THRESHOLD_MS).coerceIn(500L, 60_000L)
+
+    fun setSlowThresholdMs(ms: Long) {
+        val target = ms.coerceIn(500L, 60_000L)
+        synchronized(lock) {
+            val editor = prefs.edit().putLong(KEY_SLOW_THRESHOLD_MS, target)
+            sourceIndex.keys.forEach { id ->
+                val current = prefs.getString(KEY_HEALTH_PREFIX + id, null)
+                if (current == PluginSourceHealth.HEALTHY.name || current == PluginSourceHealth.SLOW.name) {
+                    if (prefs.contains(KEY_LATENCY_PREFIX + id)) {
+                        val latency = prefs.getLong(KEY_LATENCY_PREFIX + id, 0L)
+                        val newHealth = if (latency >= target) PluginSourceHealth.SLOW.name else PluginSourceHealth.HEALTHY.name
+                        editor.putString(KEY_HEALTH_PREFIX + id, newHealth)
+                    }
+                }
+            }
+            editor.apply()
+            if (loaded) publishLocked()
+        }
+    }
+
     private fun isSourceEnabledLocked(sourceId: String): Boolean =
         prefs.getBoolean(KEY_ENABLED_PREFIX + sourceId, true)
 
@@ -603,7 +625,7 @@ class PluginManager @Inject constructor(
                 Pair(PluginSourceHealth.FAILED, jsErrorMessage(t.cause ?: t))
             }
             val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-            val finalHealth = if (result.first == PluginSourceHealth.HEALTHY && latency >= SLOW_SOURCE_THRESHOLD_MS) {
+            val finalHealth = if (result.first == PluginSourceHealth.HEALTHY && latency >= getSlowThresholdMs()) {
                 PluginSourceHealth.SLOW
             } else {
                 result.first
@@ -800,6 +822,7 @@ class PluginManager @Inject constructor(
         private const val MAX_PLUGIN_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
         private const val MAX_PLUGIN_SINGLE_FILE_BYTES = 4 * 1024 * 1024
         private const val SLOW_SOURCE_THRESHOLD_MS = 3_000L
+        private const val KEY_SLOW_THRESHOLD_MS = "slow_threshold_ms"
         private const val KEY_REMOVED_SOURCES = "removed_source_ids"
         private const val KEY_ENABLED_PREFIX = "source_enabled."
         private const val KEY_HEALTH_PREFIX = "source_health."

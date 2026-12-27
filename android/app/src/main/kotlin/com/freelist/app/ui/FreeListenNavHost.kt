@@ -155,6 +155,8 @@ fun FreeListenNavHost(appearance: AppearanceSettings) {
     var librarySelectionGroup by remember { mutableStateOf<String?>(null) }
     var discoverSelectionRequest by remember { mutableIntStateOf(0) }
     var discoverSelectionSource by remember { mutableStateOf(SourcePlatform.BUILTIN) }
+    var rssDetailOpenRequest by remember { mutableIntStateOf(0) }
+    var rssDetailFeedId by remember { mutableStateOf<String?>(null) }
 
     val navigateToTabRoute: (String) -> Unit = { route ->
         if (currentRoute != route) {
@@ -267,7 +269,9 @@ fun FreeListenNavHost(appearance: AppearanceSettings) {
                     ) {
                         DiscoverScreen(
                             selectionRequest = discoverSelectionRequest,
-                            selectionPlatform = discoverSelectionSource
+                            selectionPlatform = discoverSelectionSource,
+                            rssFeedOpenRequest = rssDetailOpenRequest,
+                            rssFeedIdToOpen = rssDetailFeedId
                         )
                     }
                 }
@@ -294,6 +298,11 @@ fun FreeListenNavHost(appearance: AppearanceSettings) {
                             onOpenDiscoverSource = { platform ->
                                 discoverSelectionSource = platform
                                 discoverSelectionRequest += 1
+                                navigateToTabRoute(DiscoverRoute.ROUTE)
+                            },
+                            onOpenRssFeed = { feedId ->
+                                rssDetailFeedId = feedId
+                                rssDetailOpenRequest += 1
                                 navigateToTabRoute(DiscoverRoute.ROUTE)
                             }
                         )

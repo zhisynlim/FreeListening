@@ -377,6 +377,12 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         hotPluginCache = null
     }
 
+    override fun getPluginSlowThresholdMs(): Long = pluginManager.getSlowThresholdMs()
+
+    override fun setPluginSlowThresholdMs(ms: Long) {
+        pluginManager.setSlowThresholdMs(ms)
+    }
+
     override fun removePluginSource(sourceId: String) {
         pluginManager.removeSource(sourceId)
         hotPluginCache = null

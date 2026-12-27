@@ -2,7 +2,12 @@ package com.freelist.feature.profile.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +31,10 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -166,6 +175,8 @@ internal fun PluginManagementScreen(
     var menuSourceId by remember { mutableStateOf<String?>(null) }
     var pendingRemoveSource by remember { mutableStateOf<PluginBookSource?>(null) }
     var pendingRemovePlugin by remember { mutableStateOf<InstalledPlugin?>(null) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var showThresholdDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.consumeMessage()
@@ -185,6 +196,8 @@ internal fun PluginManagementScreen(
         "failed" -> failedSources
         "slow" -> slowSources
         "disabled" -> sources.filterNot { it.enabled }
+        "healthy" -> sources.filter { it.health == PluginSourceHealth.HEALTHY }
+        "unchecked" -> sources.filter { it.health == PluginSourceHealth.UNCHECKED }
         else -> sources
     }
 
@@ -216,18 +229,23 @@ internal fun PluginManagementScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
                                 onClick = { filePicker.launch(arrayOf("*/*")) },
-                                enabled = !state.isBusy
+                                enabled = !state.isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                             ) {
-                                Text("从文件导入")
+                                Text("文件导入", fontSize = 14.sp, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { urlInputOpen = !urlInputOpen },
-                                enabled = !state.isBusy
+                                enabled = !state.isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                             ) {
-                                Text(if (urlInputOpen) "收起网址输入" else "从网址导入")
+                                Text(if (urlInputOpen) "收起输入" else "网址导入", fontSize = 14.sp, maxLines = 1)
                             }
                         }
                         if (urlInputOpen) {
@@ -239,19 +257,26 @@ internal fun PluginManagementScreen(
                                 label = { Text("插件 ZIP 下载网址") },
                                 placeholder = { Text("https://.../Sources.zip") }
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(
                                     onClick = {
                                         viewModel.importPluginUrl(pluginUrl.trim())
                                         pluginUrl = ""
                                         urlInputOpen = false
                                     },
-                                    enabled = !state.isBusy && pluginUrl.isNotBlank()
+                                    enabled = !state.isBusy && pluginUrl.isNotBlank(),
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                                 ) {
-                                    Text("导入网址插件")
+                                    Text("确认导入", fontSize = 14.sp, maxLines = 1)
                                 }
-                                TextButton(onClick = { urlInputOpen = false }) {
-                                    Text("取消")
+                                OutlinedButton(
+                                    onClick = { urlInputOpen = false },
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                ) {
+                                    Text("取消", fontSize = 14.sp, maxLines = 1)
                                 }
                             }
                         }
@@ -264,14 +289,17 @@ internal fun PluginManagementScreen(
                                         Text(
                                             text = "${plugin.name} v${plugin.version}",
                                             style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     },
                                     supportingContent = {
                                         Text(
-                                            text = "${plugin.sourceCount} 个书源 · 已启用 ${plugin.enabledSourceCount} 个",
+                                            text = "${plugin.sourceCount} 个书源 · 已启用 ${sources.count { it.enabled }} 个",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     },
                                     trailingContent = {
@@ -281,7 +309,7 @@ internal fun PluginManagementScreen(
                                         ) {
                                             Icon(
                                                 Icons.Outlined.DeleteOutline,
-                                                contentDescription = "移除插件 ${plugin.name}",
+                                                contentDescription = "删除插件${plugin.name}",
                                                 tint = MaterialTheme.colorScheme.error
                                             )
                                         }
@@ -306,69 +334,99 @@ internal fun PluginManagementScreen(
             item {
                 SettingsSectionHeader(
                     title = "听书源（${sources.size}）",
-                    subtitle = "正常 $healthyCount · 高延迟 ${slowSources.size} · 失效 ${failedSources.size} · 未检测 $uncheckedCount · 停用 ${sources.count { !it.enabled }}。检测超过 3 秒记为高延迟。"
+                    subtitle = "正常 $healthyCount · 高延迟 ${slowSources.size} · 失效 ${failedSources.size} · 停用 ${sources.count { !it.enabled }}"
                 )
             }
 
             if (sources.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 第一行：功能操作（等高等字号、单行横滑不折字）
                         Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
                                 onClick = viewModel::checkAllPluginSources,
-                                enabled = !state.isCheckingSources
+                                enabled = !state.isCheckingSources,
+                                modifier = Modifier.heightIn(min = 40.dp)
                             ) {
                                 if (state.isCheckingSources) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(Modifier.size(8.dp))
-                                    Text("检测中…")
-                                } else {
-                                    Text("检测全部")
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.size(6.dp))
                                 }
+                                Text(if (state.isCheckingSources) "检测中…" else "检测全部", fontSize = 14.sp, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = { viewModel.disablePluginSources(failedSources.map { it.id }) },
-                                enabled = !state.isCheckingSources && failedSources.isNotEmpty()
+                                enabled = !state.isCheckingSources && failedSources.isNotEmpty(),
+                                modifier = Modifier.heightIn(min = 40.dp)
                             ) {
-                                Text("停用失效 (${failedSources.size})")
+                                Text("停用失效", fontSize = 14.sp, maxLines = 1, softWrap = false)
                             }
-                        }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             OutlinedButton(
                                 onClick = { viewModel.disablePluginSources(slowSources.map { it.id }) },
-                                enabled = !state.isCheckingSources && slowSources.isNotEmpty()
+                                enabled = !state.isCheckingSources && slowSources.isNotEmpty(),
+                                modifier = Modifier.heightIn(min = 40.dp)
                             ) {
-                                Text("停用高延迟 (${slowSources.size})")
+                                Text("停用高延迟", fontSize = 14.sp, maxLines = 1, softWrap = false)
                             }
-                            FilterChip(
-                                selected = sourceFilter == "all",
-                                onClick = { sourceFilter = "all" },
-                                label = { Text("全部 ${sources.size}", fontSize = 13.sp) }
-                            )
-                            FilterChip(
-                                selected = sourceFilter == "failed",
-                                onClick = { sourceFilter = "failed" },
-                                label = { Text("失效 ${failedSources.size}", fontSize = 13.sp) }
-                            )
-                            FilterChip(
-                                selected = sourceFilter == "slow",
-                                onClick = { sourceFilter = "slow" },
-                                label = { Text("高延迟 ${slowSources.size}", fontSize = 13.sp) }
-                            )
-                            FilterChip(
-                                selected = sourceFilter == "disabled",
-                                onClick = { sourceFilter = "disabled" },
-                                label = { Text("已停用 ${sources.count { !it.enabled }}", fontSize = 13.sp) }
-                            )
+                            OutlinedButton(
+                                onClick = { showBatchDeleteConfirm = true },
+                                enabled = state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text("删除所选", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        // 第二行：书源分类筛选 + 高延迟阈值自定义
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SourceFilterChip(label = "全部 ${sources.size}", selected = sourceFilter == "all") { sourceFilter = "all" }
+                            SourceFilterChip(label = "正常 $healthyCount", selected = sourceFilter == "healthy") { sourceFilter = "healthy" }
+                            SourceFilterChip(label = "失效 ${failedSources.size}", selected = sourceFilter == "failed") { sourceFilter = "failed" }
+                            SourceFilterChip(label = "高延迟 ${slowSources.size}", selected = sourceFilter == "slow") { sourceFilter = "slow" }
+                            SourceFilterChip(label = "已停用 ${sources.count { !it.enabled }}", selected = sourceFilter == "disabled") { sourceFilter = "disabled" }
+                            SourceFilterChip(label = "未检测 $uncheckedCount", selected = sourceFilter == "unchecked") { sourceFilter = "unchecked" }
+                            val thresholdSec = state.slowThresholdMs / 1000.0
+                            val thresholdLabel = if (state.slowThresholdMs % 1000L == 0L) "${(thresholdSec.toInt())}s" else String.format(java.util.Locale.US, "%.1fs", thresholdSec)
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+                                OutlinedButton(
+                                    onClick = { showThresholdDialog = true },
+                                    modifier = Modifier.height(32.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                ) {
+                                    Text("阈值 $thresholdLabel", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
+                        if (state.selectedSourceIds.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "已选 ${state.selectedSourceIds.size} 项（勾选左侧方框或点击行可选中）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                TextButton(onClick = { viewModel.clearSourceSelection() }) {
+                                    Text("取消选择", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -403,6 +461,8 @@ internal fun PluginManagementScreen(
                                 if (index > 0) SettingsDivider()
                                 PluginSourceRow(
                                     source = source,
+                                    selected = source.id in state.selectedSourceIds,
+                                    onToggleSelect = { viewModel.toggleSourceSelected(source.id) },
                                     menuExpanded = menuSourceId == source.id,
                                     onMenuExpandedChange = { open -> menuSourceId = if (open) source.id else null },
                                     onEnabledChange = { enabled -> viewModel.setPluginSourceEnabled(source.id, enabled) },
@@ -415,6 +475,72 @@ internal fun PluginManagementScreen(
                 }
             }
         }
+    }
+
+    if (showBatchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = { Text("删除所选书源") },
+            text = { Text("确定移除选中的 ${state.selectedSourceIds.size} 个书源吗？重新导入插件包即可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.removeSelectedPluginSources()
+                    showBatchDeleteConfirm = false
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showThresholdDialog) {
+        var inputSec by remember(state.slowThresholdMs) {
+            val cur = state.slowThresholdMs / 1000.0
+            mutableStateOf(if (state.slowThresholdMs % 1000L == 0L) (cur.toInt()).toString() else cur.toString())
+        }
+        AlertDialog(
+            onDismissRequest = { showThresholdDialog = false },
+            title = { Text("高延迟判定阈值") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "响应时间超过该秒数记为高延迟（0.5–60 秒），调整后已检测书源立即按新阈值重新归类。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = inputSec,
+                        onValueChange = { inputSec = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        suffix = { Text("秒") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(1.0, 3.0, 5.0, 8.0, 10.0).forEach { preset ->
+                            SourceFilterChip(
+                                label = if (preset % 1.0 == 0.0) "${preset.toInt()}秒" else "${preset}秒",
+                                selected = inputSec.toDoubleOrNull() == preset
+                            ) { inputSec = if (preset % 1.0 == 0.0) preset.toInt().toString() else preset.toString() }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = inputSec.toDoubleOrNull() ?: 3.0
+                    viewModel.setSlowThresholdSeconds(v)
+                    showThresholdDialog = false
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showThresholdDialog = false }) { Text("取消") }
+            }
+        )
     }
 
     pendingRemovePlugin?.let { plugin ->
@@ -453,8 +579,22 @@ internal fun PluginManagementScreen(
 }
 
 @Composable
+private fun SourceFilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
+        FilterChip(
+            selected = selected,
+            onClick = onClick,
+            label = { Text(label, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false) },
+            modifier = Modifier.height(32.dp)
+        )
+    }
+}
+
+@Composable
 private fun PluginSourceRow(
     source: PluginBookSource,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
     onEnabledChange: (Boolean) -> Unit,
@@ -477,7 +617,13 @@ private fun PluginSourceRow(
     }
 
     ListItem(
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onToggleSelect),
+        colors = ListItemDefaults.colors(
+            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent
+        ),
+        leadingContent = {
+            Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
+        },
         headlineContent = {
             Text(
                 text = source.name,
@@ -502,7 +648,7 @@ private fun PluginSourceRow(
                     text = statusText,
                     style = MaterialTheme.typography.bodySmall,
                     color = statusColor,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -547,6 +693,7 @@ private fun PluginSourceRow(
 @Composable
 internal fun RssSubscriptionScreen(
     onBack: () -> Unit,
+    onOpenFeed: (String) -> Unit = {},
     viewModel: ContentManagementViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -594,21 +741,26 @@ internal fun RssSubscriptionScreen(
                             label = { Text("播客分享链接 / RSS", maxLines = 1) },
                             placeholder = { Text("粘贴分享链接或 RSS 地址", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
                                 onClick = {
                                     viewModel.addFeed(rssUrl.trim())
                                     rssUrl = ""
                                 },
-                                enabled = !state.isBusy && rssUrl.isNotBlank()
+                                enabled = !state.isBusy && rssUrl.isNotBlank(),
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                             ) {
-                                Text(if (state.isBusy) "订阅中…" else "添加订阅")
+                                Text(if (state.isBusy) "订阅中…" else "添加订阅", fontSize = 14.sp, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { opmlPicker.launch(arrayOf("*/*")) },
-                                enabled = !state.isBusy
+                                enabled = !state.isBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                             ) {
-                                Text("导入 OPML")
+                                Text("导入 OPML", fontSize = 14.sp, maxLines = 1)
                             }
                         }
                     }
@@ -616,13 +768,9 @@ internal fun RssSubscriptionScreen(
             }
 
             item {
-                SettingsMessageBanner(message = state.message, isError = state.isError)
-            }
-
-            item {
                 SettingsSectionHeader(
                     title = "已订阅内容源（${state.feeds.size}）",
-                    subtitle = "直接粘贴分享链接（含带文字的口令）：优先匹配官方完整 RSS；小宇宙、网易云或荔枝无官方源时收录最新公开单集。"
+                    subtitle = "点击条目查看节目详情与单集列表，确认是否保留。"
                 )
             }
 
@@ -642,14 +790,15 @@ internal fun RssSubscriptionScreen(
                             state.feeds.forEachIndexed { index, feed ->
                                 if (index > 0) SettingsDivider()
                                 ListItem(
+                                    modifier = Modifier.clickable { onOpenFeed(feed.id) },
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    leadingContent = { SettingsIconBubble(icon = Icons.Outlined.AddLink) },
+                                    leadingContent = { SettingsIconBubble(icon = Icons.Outlined.RssFeed) },
                                     headlineContent = {
                                         Text(
                                             text = feed.title,
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
-                                            maxLines = 2,
+                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
@@ -663,7 +812,12 @@ internal fun RssSubscriptionScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = feed.url,
+                                                text = when {
+                                                    feed.url.startsWith("lizhirss://") -> "荔枝公开声音源"
+                                                    feed.url.startsWith("ncmrss://") -> "网易云播客源"
+                                                    feed.url.startsWith("xyzrss://") -> "小宇宙公开播客源"
+                                                    else -> feed.url
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,

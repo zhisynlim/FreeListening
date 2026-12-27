@@ -14,8 +14,8 @@ android {
         applicationId = "com.freelist.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 67
-        versionName = "0.2.0beta6"
+        versionCode = 68
+        versionName = "0.2.0beta7"
     }
 
     signingConfigs {

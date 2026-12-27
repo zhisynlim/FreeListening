@@ -71,6 +71,8 @@ import com.freelist.domain.model.SourcePlatform
 fun DiscoverScreen(
     selectionRequest: Int = 0,
     selectionPlatform: SourcePlatform? = null,
+    rssFeedOpenRequest: Int = 0,
+    rssFeedIdToOpen: String? = null,
     viewModel: DiscoverViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -80,6 +82,12 @@ fun DiscoverScreen(
         if (selectionRequest > 0 && selectionPlatform != null) {
             viewModel.closeAlbum()
             viewModel.setSource(selectionPlatform)
+        }
+    }
+
+    LaunchedEffect(rssFeedOpenRequest) {
+        if (rssFeedOpenRequest > 0 && !rssFeedIdToOpen.isNullOrBlank()) {
+            viewModel.openRssCollectionById(rssFeedIdToOpen)
         }
     }
 
@@ -124,10 +132,11 @@ private fun DiscoverListView(
     val showingSearch = state.searchResults != null
     val albums = state.searchResults ?: state.platformAlbums
 
-    val categories = remember(albums, state.sourcePlatform, state.builtinFilter) {
-        if (state.sourcePlatform == SourcePlatform.RSS ||
-            (state.sourcePlatform == SourcePlatform.BUILTIN && state.builtinFilter == BUILTIN_FILTER_ALL)
-        ) {
+    val categories = remember(albums, state.sourcePlatform, state.builtinFilter, showingSearch) {
+        if (state.sourcePlatform == SourcePlatform.RSS) {
+            // RSS 订阅按各订阅源（播客标题）分组展示
+            if (showingSearch) emptyList() else albums.map { it.title.trim() }.filter { it.isNotBlank() }.distinct()
+        } else if (state.sourcePlatform == SourcePlatform.BUILTIN && state.builtinFilter == BUILTIN_FILTER_ALL) {
             emptyList()
         } else {
             albums.flatMap { it.category.orEmpty().split(",", "，") }
@@ -138,7 +147,11 @@ private fun DiscoverListView(
         }
     }
     val filtered = albums.filter { item ->
-        category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
+        if (state.sourcePlatform == SourcePlatform.RSS) {
+            category.isBlank() || item.title == category
+        } else {
+            category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
+        }
     }
 
     LazyColumn(

@@ -34,6 +34,8 @@ data class ContentManagementUiState(
     val plugins: List<InstalledPlugin> = emptyList(),
     val pluginSources: List<PluginBookSource> = emptyList(),
     val isCheckingSources: Boolean = false,
+    val slowThresholdMs: Long = 3_000L,
+    val selectedSourceIds: Set<String> = emptySet(),
     val isBusy: Boolean = false,
     val message: String? = null,
     val isError: Boolean = false,
@@ -68,10 +70,13 @@ class ContentManagementViewModel @Inject constructor(
         }
         viewModelScope.launch {
             otherSourcesRepository.observePluginSources().collect { sources ->
-                _uiState.update { state -> state.copy(pluginSources = sources) }
+                val ids = sources.map { it.id }.toSet()
+                _uiState.update { state -> state.copy(pluginSources = sources, selectedSourceIds = state.selectedSourceIds.intersect(ids)) }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            val threshold = runCatching { otherSourcesRepository.getPluginSlowThresholdMs() }.getOrDefault(3_000L)
+            _uiState.update { it.copy(slowThresholdMs = threshold) }
             otherSourcesRepository.getPluginSources()
         }
         viewModelScope.launch {
@@ -291,6 +296,40 @@ class ContentManagementViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { otherSourcesRepository.checkPluginSource(sourceId) }
             result.exceptionOrNull()?.let { showMessage("检测失败：${it.message}", isError = true) }
+        }
+    }
+
+    fun setSlowThresholdSeconds(seconds: Double) {
+        if (!seconds.isFinite()) return
+        val ms = (seconds * 1000.0).toLong().coerceIn(500L, 60_000L)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { otherSourcesRepository.setPluginSlowThresholdMs(ms) }
+                .onSuccess {
+                    val label = if (ms % 1000L == 0L) "${ms / 1000} 秒" else String.format(java.util.Locale.US, "%.1f 秒", ms / 1000.0)
+                    _uiState.update { it.copy(slowThresholdMs = ms, message = "高延迟阈值已设为 $label", isError = false) }
+                }
+                .onFailure { _uiState.update { it.copy(message = "设置阈值失败", isError = true) } }
+        }
+    }
+
+    fun toggleSourceSelected(sourceId: String) {
+        _uiState.update {
+            val next = if (sourceId in it.selectedSourceIds) it.selectedSourceIds - sourceId else it.selectedSourceIds + sourceId
+            it.copy(selectedSourceIds = next)
+        }
+    }
+
+    fun clearSourceSelection() {
+        _uiState.update { it.copy(selectedSourceIds = emptySet()) }
+    }
+
+    fun removeSelectedPluginSources() {
+        val targets = _uiState.value.selectedSourceIds.toList()
+        if (targets.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            targets.forEach { runCatching { otherSourcesRepository.removePluginSource(it) } }
+            _uiState.update { it.copy(selectedSourceIds = emptySet()) }
+            showMessage("已移除 ${targets.size} 个书源；重新导入插件包可恢复", isError = false)
         }
     }
 

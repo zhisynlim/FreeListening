@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -164,19 +165,19 @@ internal fun XimalayaWelfareCard(
                 Button(
                     onClick = onClaimReward,
                     enabled = !welfare.isBusy,
-                    modifier = Modifier.weight(1f)
-                ) { Text("领取听时奖励") }
-                FilledTonalButton(
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                ) { Text("领取听时", fontSize = 14.sp, maxLines = 1) }
+                OutlinedButton(
                     onClick = onQueryQuota,
                     enabled = !welfare.isBusy,
-                    modifier = Modifier.weight(1f)
-                ) { Text("查询听时") }
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                ) { Text("查询听时", fontSize = 14.sp, maxLines = 1) }
             }
             OutlinedButton(
                 onClick = onQueryTasks,
                 enabled = !welfare.isBusy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("查看听时任务") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            ) { Text("查看听时任务", fontSize = 14.sp, maxLines = 1) }
 
             SettingsMessageBanner(message = welfare.message, isError = welfare.isError)
         }
@@ -620,7 +621,7 @@ private fun CookieImportRow(
         horizontalArrangement = Arrangement.Center
     ) {
         TextButton(onClick = { showDialog = true }, enabled = !state.isBusy) {
-            Text("导入喜马拉雅极速版 Cookie 登录")
+            Text("导入极速版 Cookie 登录", maxLines = 1)
         }
     }
     if (showDialog) {

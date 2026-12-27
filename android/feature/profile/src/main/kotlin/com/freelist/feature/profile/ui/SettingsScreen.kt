@@ -60,6 +60,7 @@ fun ProfileScreen(
     onOpenDefaultTab: (BottomNavItem) -> Unit = {},
     onOpenLibraryGroup: (String?) -> Unit = {},
     onOpenDiscoverSource: (SourcePlatform) -> Unit = {},
+    onOpenRssFeed: (String) -> Unit = {},
     settingsViewModel: SettingsViewModel = hiltViewModel(),
     accountViewModel: AccountViewModel = hiltViewModel()
 ) {
@@ -106,7 +107,7 @@ fun ProfileScreen(
             }
 
             current == PAGE_SOURCE_RSS -> {
-                RssSubscriptionScreen(onBack = goBack)
+                RssSubscriptionScreen(onBack = goBack, onOpenFeed = onOpenRssFeed)
             }
 
             current.startsWith(PAGE_LOGIN_PREFIX) -> {

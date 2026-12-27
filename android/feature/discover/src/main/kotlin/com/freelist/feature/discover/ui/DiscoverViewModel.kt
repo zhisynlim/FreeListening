@@ -244,6 +244,18 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
+    /** 从设置页「RSS 订阅」点击订阅条目进入完整节目详情页 */
+    fun openRssCollectionById(feedId: String) {
+        viewModelScope.launch {
+            val detail = runCatching { otherSourcesRepository.feedDetail(feedId) }.getOrNull()
+            if (detail != null) {
+                openAlbum(detail)
+            } else {
+                _uiState.update { it.copy(message = "未能加载该订阅的详情") }
+            }
+        }
+    }
+
     fun closeAlbum() {
         bookmarksJob?.cancel()
         // 保留 albumTracks / bookmarks 供预测性返回退场动画继续绘制，下次 openAlbum 时会重新初始化
