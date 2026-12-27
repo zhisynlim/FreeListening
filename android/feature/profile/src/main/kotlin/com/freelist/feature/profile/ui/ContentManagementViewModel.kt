@@ -328,11 +328,15 @@ class ContentManagementViewModel @Inject constructor(
     }
 
     fun removeSelectedPluginSources() {
-        val targets = _uiState.value.selectedSourceIds.toList()
+        removePluginSources(_uiState.value.selectedSourceIds.toList())
+    }
+
+    fun removePluginSources(sourceIds: List<String>) {
+        val targets = sourceIds.distinct()
         if (targets.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             targets.forEach { runCatching { otherSourcesRepository.removePluginSource(it) } }
-            _uiState.update { it.copy(selectedSourceIds = emptySet()) }
+            _uiState.update { it.copy(selectedSourceIds = it.selectedSourceIds - targets.toSet()) }
             showMessage("已移除 ${targets.size} 个书源；重新导入插件包可恢复", isError = false)
         }
     }

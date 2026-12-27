@@ -200,6 +200,13 @@ internal fun PluginManagementScreen(
         "unchecked" -> sources.filter { it.health == PluginSourceHealth.UNCHECKED }
         else -> sources
     }
+    // 功能按钮作用范围：优先使用已勾选书源；未勾选时使用下一行当前选中的分类范围
+    val actionTargets = if (state.selectedSourceIds.isNotEmpty()) {
+        sources.filter { it.id in state.selectedSourceIds }
+    } else {
+        filteredSources
+    }
+    val scopeLabel = if (state.selectedSourceIds.isNotEmpty()) "已勾选" else "当前分类"
 
     Column(
         modifier = Modifier
@@ -341,7 +348,7 @@ internal fun PluginManagementScreen(
             if (sources.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 第一行：功能操作（与第二行完全相同的 FilterChip 样式与自然宽度，放不下可横向滑动）
+                        // 第一行：基础操作（检测全部 / 禁用 / 删除），样式与下一行一致，作用范围取下一行分类或已勾选书源
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -350,20 +357,29 @@ internal fun PluginManagementScreen(
                             SourceFilterChip(
                                 label = if (state.isCheckingSources) "检测中…" else "检测全部",
                                 selected = false,
-                                onClick = viewModel::checkAllPluginSources
+                                onClick = { if (!state.isCheckingSources) viewModel.checkAllPluginSources() }
                             )
-                            SourceFilterChip(label = "停用失效", selected = false) {
-                                if (!state.isCheckingSources) viewModel.disablePluginSources(failedSources.map { it.id })
-                            }
-                            SourceFilterChip(label = "停用高延迟", selected = false) {
-                                if (!state.isCheckingSources) viewModel.disablePluginSources(slowSources.map { it.id })
-                            }
+                            val disableEnabled = !state.isCheckingSources && actionTargets.any { it.enabled }
                             SourceFilterChip(
-                                label = "删除所选",
+                                label = "禁用",
                                 selected = false,
-                                labelColor = if (state.selectedSourceIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                onClick = { if (state.selectedSourceIds.isNotEmpty() && !state.isCheckingSources) showBatchDeleteConfirm = true }
+                                enabled = disableEnabled,
+                                onClick = {
+                                    if (disableEnabled) {
+                                        viewModel.disablePluginSources(actionTargets.filter { it.enabled }.map { it.id })
+                                    }
+                                }
                             )
+                            SourceFilterChip(
+                                label = "删除",
+                                selected = false,
+                                labelColor = if (actionTargets.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                enabled = actionTargets.isNotEmpty() && !state.isCheckingSources,
+                                onClick = {
+                                    if (actionTargets.isNotEmpty() && !state.isCheckingSources) showBatchDeleteConfirm = true
+                                }
+                            )
+                            Spacer(Modifier.width(0.dp))
                         }
 
                         // 第二行：书源分类筛选 + 高延迟阈值自定义
@@ -462,13 +478,14 @@ internal fun PluginManagementScreen(
     }
 
     if (showBatchDeleteConfirm) {
+        val deleteIds = actionTargets.map { it.id }
         AlertDialog(
             onDismissRequest = { showBatchDeleteConfirm = false },
-            title = { Text("删除所选书源") },
-            text = { Text("确定移除选中的 ${state.selectedSourceIds.size} 个书源吗？重新导入插件包即可恢复。") },
+            title = { Text("删除书源") },
+            text = { Text("确定移除$scopeLabel 范围内的 ${deleteIds.size} 个书源吗？重新导入插件包即可恢复。") },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.removeSelectedPluginSources()
+                    viewModel.removePluginSources(deleteIds)
                     showBatchDeleteConfirm = false
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
@@ -567,12 +584,14 @@ private fun SourceFilterChip(
     label: String,
     selected: Boolean,
     labelColor: Color = Color.Unspecified,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
         FilterChip(
             selected = selected,
             onClick = onClick,
+            enabled = enabled,
             label = {
                 Text(
                     label,
