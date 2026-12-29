@@ -389,6 +389,12 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun observeAllProgress(): Flow<List<PlaybackProgress>> = allProgressFlow
 
+    override suspend fun clearProgress(itemIds: List<String>) {
+        itemIds.distinct().chunked(500).forEach { batch ->
+            progressDao.deleteProgress(batch)
+        }
+    }
+
     private fun PlayableItem.toEpisodeEntity(podcastId: String): EpisodeEntity = EpisodeEntity(
         id = id,
         podcastId = podcastId,

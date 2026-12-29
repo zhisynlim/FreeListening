@@ -634,6 +634,45 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
+    /** 更多菜单：清除当前节目所有分集的续播进度和播放自动预缓存，保留手动下载、书签与收藏 */
+    fun clearSelectedAlbumPlaybackInfo() {
+        viewModelScope.launch {
+            loadAllTracks()
+            val state = _uiState.value
+            val album = state.selectedAlbum ?: return@launch
+            val tracks = state.albumTracks
+            if (tracks.isEmpty()) {
+                _uiState.update { it.copy(message = "节目单为空，暂无可清除的播放信息") }
+                return@launch
+            }
+            // 正在播放当前节目时先归零再暂停，避免暂停事件把旧位置重新写回数据库
+            if (playerController.state.value.currentItem?.collectionId == album.id) {
+                playerController.seekTo(0L)
+                playerController.pause()
+            }
+            val progressCount = tracks.count { state.progressMap.containsKey(it.id) }
+            val precacheItems = tracks.filter { state.downloads[it.id]?.isPrecache == true }
+            var failed = false
+            runCatching { libraryRepository.clearProgress(tracks.map { it.id }) }
+                .onFailure { failed = true }
+            precacheItems.forEach { track ->
+                runCatching { downloadRepository.removePrecache(track.id) }
+                    .onFailure { failed = true }
+            }
+            val summary = when {
+                failed -> "播放信息已清理，部分内容清除失败，请重试"
+                progressCount == 0 && precacheItems.isEmpty() -> "当前节目没有可清除的播放信息"
+                else -> buildString {
+                    append("已清除当前节目")
+                    if (progressCount > 0) append(" $progressCount 集播放进度")
+                    if (progressCount > 0 && precacheItems.isNotEmpty()) append("与")
+                    if (precacheItems.isNotEmpty()) append(" ${precacheItems.size} 集预缓存")
+                }
+            }
+            _uiState.update { it.copy(message = summary) }
+        }
+    }
+
     /** 删除当前书籍全部已下载章节（含进行中的任务） */
     fun removeAllAlbumDownloads() {
         viewModelScope.launch {

@@ -24,6 +24,9 @@ interface ProgressDao {
     @Query("SELECT * FROM playback_progress ORDER BY updatedAt DESC")
     fun observeProgress(): Flow<List<PlaybackProgressEntity>>
 
+    @Query("DELETE FROM playback_progress WHERE itemId IN (:itemIds)")
+    suspend fun deleteProgress(itemIds: List<String>)
+
     // ---- 播放历史 ----
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

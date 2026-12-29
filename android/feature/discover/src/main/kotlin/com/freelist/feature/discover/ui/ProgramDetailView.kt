@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -124,6 +125,7 @@ fun ProgramDetailView(
     var showConfirmDownloadAll by rememberSaveable(album.id) { mutableStateOf(false) }
     var showDownloadProgress by rememberSaveable(album.id) { mutableStateOf(false) }
     var showConfirmDeleteAll by rememberSaveable(album.id) { mutableStateOf(false) }
+    var showConfirmClearPlayback by rememberSaveable(album.id) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val indexedTracks = tracks.mapIndexed { index, track -> IndexedValue(index, track) }
@@ -255,6 +257,22 @@ fun ProgramDetailView(
                             onClick = {
                                 moreExpanded = false
                                 showRangeDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("清除播放信息") },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
+                            onClick = {
+                                moreExpanded = false
+                                showConfirmClearPlayback = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除当前节目下载") },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                            onClick = {
+                                moreExpanded = false
+                                showConfirmDeleteAll = true
                             }
                         )
                         DropdownMenuItem(
@@ -609,6 +627,26 @@ fun ProgramDetailView(
             },
             confirmButton = {
                 TextButton(onClick = { showDownloadProgress = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showConfirmClearPlayback) {
+        AlertDialog(
+            onDismissRequest = { showConfirmClearPlayback = false },
+            icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("清除播放信息？") },
+            text = {
+                Text("将清除《${album.title}》每一集的播放进度和自动预缓存，手动下载、书签与收藏不会受影响。若正在播放当前节目，将暂停并回到开头。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmClearPlayback = false
+                    viewModel.clearSelectedAlbumPlaybackInfo()
+                }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmClearPlayback = false }) { Text("取消") }
             }
         )
     }

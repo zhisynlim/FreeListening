@@ -92,4 +92,7 @@ interface LibraryRepository {
 
     /** 观察全部条目续播进度（节目列表逐行展示已听位置用） */
     fun observeAllProgress(): Flow<List<PlaybackProgress>>
+
+    /** 清除指定条目的续播进度记录（不影响书签、收藏与手动下载） */
+    suspend fun clearProgress(itemIds: List<String>)
 }
