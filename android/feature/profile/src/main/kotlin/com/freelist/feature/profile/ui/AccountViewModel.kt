@@ -79,7 +79,7 @@ class AccountViewModel @Inject constructor(
 
     fun loginWithPassword(platform: AccountPlatform, account: String, password: String) {
         if (account.isBlank() || password.isBlank()) {
-            _uiState.update { it.copy(message = "请填写账号和密码", isError = true) }
+            _uiState.update { it.copy(message = "请填写账号和密码") }
             return
         }
         viewModelScope.launch {
@@ -92,7 +92,7 @@ class AccountViewModel @Inject constructor(
                 }
 
                 is Result.Failure -> _uiState.update {
-                    it.copy(isBusy = false, message = result.error.displayMessage(), isError = true)
+                    it.copy(isBusy = false, message = result.error.displayMessage())
                 }
             }
         }
@@ -104,7 +104,7 @@ class AccountViewModel @Inject constructor(
 
     fun sendSmsCode(platform: AccountPlatform, phone: String, captcha: SmsCaptcha? = null) {
         if (phone.isBlank()) {
-            _uiState.update { it.copy(message = "请填写手机号", isError = true) }
+            _uiState.update { it.copy(message = "请填写手机号") }
             return
         }
         if (_uiState.value.smsCountdown > 0 || _uiState.value.isBusy) return
@@ -117,7 +117,7 @@ class AccountViewModel @Inject constructor(
                 }
 
                 is Result.Failure -> _uiState.update {
-                    it.copy(isBusy = false, message = result.error.displayMessage(), isError = true)
+                    it.copy(isBusy = false, message = result.error.displayMessage())
                 }
             }
         }
@@ -136,12 +136,12 @@ class AccountViewModel @Inject constructor(
 
     /** 极验验证失败/取消时向界面反馈 */
     fun notifyCaptchaError(message: String) {
-        _uiState.update { it.copy(message = message, isError = true) }
+        _uiState.update { it.copy(message = message) }
     }
 
     fun loginWithSms(platform: AccountPlatform, phone: String, code: String) {
         if (phone.isBlank() || code.isBlank()) {
-            _uiState.update { it.copy(message = "请填写手机号和验证码", isError = true) }
+            _uiState.update { it.copy(message = "请填写手机号和验证码") }
             return
         }
         viewModelScope.launch {
@@ -154,7 +154,7 @@ class AccountViewModel @Inject constructor(
                 }
 
                 is Result.Failure -> _uiState.update {
-                    it.copy(isBusy = false, message = result.error.displayMessage(), isError = true)
+                    it.copy(isBusy = false, message = result.error.displayMessage())
                 }
             }
         }
@@ -260,7 +260,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { accountRepository.setPrimaryXimalayaAccount(uid) }
                 .onSuccess { AppFeedback.show("已切换主账号") }
-                .onFailure { AppFeedback.show(it.message ?: "主账号切换失败", isError = true) }
+                .onFailure { AppFeedback.show(it.message ?: "主账号切换失败") }
         }
     }
 
@@ -268,7 +268,7 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { accountRepository.logoutXimalayaAccount(uid) }
                 .onSuccess { AppFeedback.show("已退出账号 $uid") }
-                .onFailure { AppFeedback.show(it.message ?: "退出登录失败", isError = true) }
+                .onFailure { AppFeedback.show(it.message ?: "退出登录失败") }
         }
     }
 
@@ -281,7 +281,7 @@ class AccountViewModel @Inject constructor(
                 }
 
                 is Result.Failure -> _uiState.update {
-                    it.copy(isBusy = false, message = result.error.displayMessage(), isError = true)
+                    it.copy(isBusy = false, message = result.error.displayMessage())
                 }
             }
         }
