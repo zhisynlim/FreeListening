@@ -1631,6 +1631,7 @@ private fun TimerSheet(
                 Spacer(Modifier.height(12.dp))
                 CustomTimerInput(
                     value = customEpisodes,
+                    unit = "集",
                     onValueChange = { digits ->
                         customEpisodes = digits
                         digits.toIntOrNull()?.let { n ->
@@ -1661,6 +1662,7 @@ private fun TimerSheet(
                 Spacer(Modifier.height(12.dp))
                 CustomTimerInput(
                     value = customMinutes,
+                    unit = "min",
                     onValueChange = { digits ->
                         customMinutes = digits
                         digits.toIntOrNull()?.let { n ->
@@ -1699,11 +1701,12 @@ private fun TimerSheet(
     }
 }
 
-/** 定时关闭面板的自定义输入行：自定义 [ 空输入框 ] 集/min；输入数字后按键盘完成键即可关闭面板 */
+/** 定时关闭面板的自定义输入行：自定义 [ 空输入框 ] 集 或 min（随模式切换）；输入数字后按键盘完成键即可关闭面板 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CustomTimerInput(
     value: String,
+    unit: String,
     onValueChange: (String) -> Unit,
     onDone: () -> Unit
 ) {
@@ -1734,7 +1737,7 @@ private fun CustomTimerInput(
             modifier = Modifier.width(104.dp)
         )
         Text(
-            text = "集/min",
+            text = unit,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

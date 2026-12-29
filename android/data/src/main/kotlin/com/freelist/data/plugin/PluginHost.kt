@@ -247,11 +247,12 @@ internal class PluginHost(
     }
 
     private fun buildRequest(url: String, options: HostOptions, range: String? = null): Request {
-        val fixedUrl = when {
+        val rawUrl = when {
             url.startsWith("//") -> "https:$url"
             else -> url
         }
-        val httpUrl = fixedUrl.toHttpUrlOrNull() ?: throw JsHostError("无效地址：$url")
+        val parsed = rawUrl.toHttpUrlOrNull() ?: throw JsHostError("无效地址：$url")
+        val httpUrl = normalizeCompatUrl(parsed)
         val builder = Request.Builder().url(httpUrl)
         val ua = if (options.nativeUA) renderer.userAgent()
         else if (options.desktop) WebViewRenderer.DESKTOP_UA
@@ -278,6 +279,19 @@ internal class PluginHost(
             builder.method(method, ByteArray(0).toRequestBody(null))
         }
         return builder.build()
+    }
+
+    /** 部分插件写死的第三方接口参数已被服务端收紧，在宿主侧做最小兼容修正 */
+    private fun normalizeCompatUrl(url: okhttp3.HttpUrl): okhttp3.HttpUrl {
+        // 酷我畅听 albuminfo 带 bksource=kwbook_... 时服务端对大量专辑返回空 musiclist，去掉即恢复完整分集
+        if (url.host == "search.kuwo.cn" && url.encodedPath == "/r.s" &&
+            url.queryParameter("stype") == "albuminfo" && url.queryParameter("bksource") != null
+        ) {
+            val builder = url.newBuilder().removeAllQueryParameters("bksource")
+            if (url.queryParameter("mobi").isNullOrBlank()) builder.setQueryParameter("mobi", "1")
+            return builder.build()
+        }
+        return url
     }
 
     private fun performRequest(args: Array<Any?>, range: String? = null): HttpResult {
@@ -322,10 +336,22 @@ internal class PluginHost(
             val tasks = urls.mapIndexed { index, url ->
                 Callable<String?> {
                     if (url.isBlank()) return@Callable null
-                    runCatching {
-                        val result = performRequest(arrayOf<Any?>(url, optionList.getOrNull(index)))
-                        result.body.takeIf { result.code in 200..299 }
-                    }.getOrNull()
+                    var last: String? = null
+                    for (attempt in 0 until 3) {
+                        if (Thread.currentThread().isInterrupted) break
+                        val okBody = runCatching {
+                            val result = performRequest(arrayOf<Any?>(url, optionList.getOrNull(index)))
+                            result.body.takeIf { result.code in 200..299 }
+                        }.getOrNull()
+                        if (okBody != null) {
+                            last = okBody
+                            break
+                        }
+                        if (attempt < 2 && !Thread.currentThread().isInterrupted) {
+                            runCatching { Thread.sleep(250L * (attempt + 1)) }
+                        }
+                    }
+                    last
                 }
             }
             val futures = executor.invokeAll(tasks)

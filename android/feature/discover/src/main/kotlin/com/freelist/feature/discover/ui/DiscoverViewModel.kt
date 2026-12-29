@@ -320,6 +320,11 @@ class DiscoverViewModel @Inject constructor(
             }
     }
 
+    /** 节目单加载失败后的重试：三种来源统一重新拉取第一页/整本节目单 */
+    fun retryLoadTracks() {
+        viewModelScope.launch { loadTracks(page = 1, replace = true) }
+    }
+
     /** 详情页搜索、范围筛选与开播前共用：确保整张官方节目单已加载。 */
     fun ensureAllTracksLoaded() {
         viewModelScope.launch { loadAllTracks() }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -57,7 +58,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
     private val pluginDetailLock = Any()
     private val metaDetailCache = LinkedHashMap<String, Pair<Long, com.freelist.data.plugin.PluginBookDetail>>()
     private val episodeDetailCache = LinkedHashMap<String, Pair<Long, com.freelist.data.plugin.PluginBookDetail>>()
-    private val episodeInFlight = HashMap<String, CompletableDeferred<com.freelist.data.plugin.PluginBookDetail?>>()
+    private val episodeInFlight = HashMap<String, CompletableDeferred<com.freelist.data.plugin.PluginBookDetail>>()
 
     /** 非分集详情缓存：短时复用，避免重复进入详情时重复联网 */
     private suspend fun cachedPluginMeta(
@@ -90,35 +91,50 @@ class OtherSourcesRepositoryImpl @Inject constructor(
         sourceId: String,
         bookUrl: String,
         loadFullPages: Boolean
-    ): com.freelist.data.plugin.PluginBookDetail? {
+    ): com.freelist.data.plugin.PluginBookDetail {
         val cacheKey = "$pluginKey|$loadFullPages"
-        val deferred: Deferred<com.freelist.data.plugin.PluginBookDetail?> = synchronized(pluginDetailLock) {
+        val deferred: Deferred<com.freelist.data.plugin.PluginBookDetail> = synchronized(pluginDetailLock) {
             val hit = episodeDetailCache[cacheKey]
             if (hit != null && System.currentTimeMillis() - hit.first < PLUGIN_DETAIL_TTL_MS) {
                 return hit.second
             }
             episodeInFlight[cacheKey] ?: run {
-                val created = CompletableDeferred<com.freelist.data.plugin.PluginBookDetail?>()
+                val created = CompletableDeferred<com.freelist.data.plugin.PluginBookDetail>()
                 episodeInFlight[cacheKey] = created
                 repoScope.launch {
-                    val result = runCatching {
-                        pluginManager.bookDetail(
-                            sourceId = sourceId,
-                            bookUrl = bookUrl,
-                            loadEpisodes = true,
-                            loadFullPages = loadFullPages
-                        )
-                    }.onFailure { Timber.tag("Plugin").w(it, "插件章节加载失败：%s", jsErrorMessage(it)) }.getOrNull()
-                    if (result != null) {
+                    var result: com.freelist.data.plugin.PluginBookDetail? = null
+                    var lastError: Throwable? = null
+                    for (attempt in 0 until 3) {
+                        try {
+                            val fetched = pluginManager.bookDetail(
+                                sourceId = sourceId,
+                                bookUrl = bookUrl,
+                                loadEpisodes = true,
+                                loadFullPages = loadFullPages
+                            )
+                            if (fetched.episodes.isNotEmpty() || attempt == 2) {
+                                result = fetched
+                                break
+                            }
+                        } catch (t: Throwable) {
+                            lastError = t
+                        }
+                        delay(350L * (attempt + 1))
+                    }
+                    synchronized(pluginDetailLock) { episodeInFlight.remove(cacheKey) }
+                    val fetchedResult = result
+                    if (fetchedResult != null) {
                         synchronized(pluginDetailLock) {
-                            episodeDetailCache[cacheKey] = System.currentTimeMillis() to result
+                            episodeDetailCache[cacheKey] = System.currentTimeMillis() to fetchedResult
                             while (episodeDetailCache.size > 24) {
                                 episodeDetailCache.remove(episodeDetailCache.keys.first())
                             }
                         }
+                        created.complete(fetchedResult)
+                    } else {
+                        Timber.tag("Plugin").w(lastError, "插件章节加载失败：%s", lastError?.let { jsErrorMessage(it) })
+                        created.completeExceptionally(lastError ?: IllegalStateException("节目单加载失败，请稍后重试"))
                     }
-                    synchronized(pluginDetailLock) { episodeInFlight.remove(cacheKey) }
-                    created.complete(result)
                 }
                 created
             }
@@ -305,7 +321,7 @@ class OtherSourcesRepositoryImpl @Inject constructor(
                     sourceId = sourceId,
                     bookUrl = bookUrl,
                     loadFullPages = info?.multipleEpisodePages == true
-                ) ?: return@withContext emptyList()
+                )
                 val cid = collectionId(feedId)
                 val collectionTitle = detail.title?.takeIf { it.isNotBlank() } ?: cached?.title ?: keyTitle?.takeIf { it.isNotBlank() } ?: info?.name ?: "插件内容"
                 val author = detail.author ?: cached?.author

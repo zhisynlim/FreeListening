@@ -97,12 +97,12 @@ internal class WebViewRenderer(private val context: Context) {
 
     fun setCookie(url: String, cookie: String) {
         runCatching {
-            runOnMainSync {
+            val write: () -> Unit = {
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
                 cm.setCookie(url, cookie)
-                cm.flush()
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) write() else mainHandler.post { write() }
         }
     }
 

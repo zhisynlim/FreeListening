@@ -479,7 +479,7 @@ fun ProgramDetailView(
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = viewModel::ensureAllTracksLoaded) { Text("重试") }
+                        TextButton(onClick = viewModel::retryLoadTracks) { Text("重试") }
                     }
                     displayedTracks.isEmpty() -> Text(
                         text = if (query.isBlank()) "暂无节目" else "没有找到包含“${query.trim()}”的集名",
@@ -710,7 +710,7 @@ private fun ProgramHeader(state: DiscoverUiState) {
                 overflow = TextOverflow.Ellipsis
             )
             ProgramMetaRow("作者", album.author?.takeIf { it.isNotBlank() } ?: "未署名")
-            ProgramMetaRow("状态", if (album.itemCount > 0) "更新至 ${album.itemCount} 集" else "集数待更新")
+            ProgramMetaRow("状态", if (maxOf(album.itemCount, state.albumTracks.size) > 0) "更新至 ${maxOf(album.itemCount, state.albumTracks.size)} 集" else "集数待更新")
         }
     }
 }

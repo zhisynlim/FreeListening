@@ -730,7 +730,15 @@ class PluginManager @Inject constructor(
         return withContext(Dispatchers.IO) {
             val handle = acquire(sourceId)
             val raw = handle.runtime.invoke(handle, "bookDetail", listOf(bookUrl, loadEpisodes, loadFullPages))
-            val map = jsToKotlin(raw).asStringMap()
+            val map = run {
+                val cx = JsContext.enter()
+                try {
+                    cx.optimizationLevel = -1
+                    jsToKotlin(raw)
+                } finally {
+                    JsContext.exit()
+                }
+            }.asStringMap()
             val episodes = ArrayList<PluginEpisode>()
             if (loadEpisodes) {
                 for (epRaw in map["episodes"].asListAny()) {
@@ -875,16 +883,48 @@ internal fun jsErrorMessage(t: Throwable): String {
 }
 
 private class WebViewCookieJar(private val renderer: WebViewRenderer) : CookieJar {
+    private class HostCookies(val updatedAt: Long, val cookies: MutableList<Cookie>)
+
+    private val lock = Any()
+    private val memory = HashMap<String, HostCookies>()
+
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val entry = memory[url.host]?.takeIf { now - it.updatedAt < CACHE_TTL_MS }
+            val list = entry?.cookies ?: loadFromWebView(url)
+            cookies.forEach { incoming ->
+                list.removeAll { it.name == incoming.name && it.domain == incoming.domain && it.path == incoming.path }
+                list.add(incoming)
+            }
+            memory[url.host] = HostCookies(now, list)
+        }
         cookies.forEach { cookie -> renderer.setCookie(url.toString(), cookie.toString()) }
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val header = renderer.cookieHeader(url.toString())
-        if (header.isBlank()) return emptyList()
-        return header.split(";").mapNotNull { part ->
-            val trimmed = part.trim()
-            if (trimmed.isEmpty()) null else runCatching { Cookie.parse(url, trimmed) }.getOrNull()
+        val now = System.currentTimeMillis()
+        val entry = synchronized(lock) {
+            memory[url.host]?.takeIf { now - it.updatedAt < CACHE_TTL_MS }
+                ?: HostCookies(now, loadFromWebView(url)).also { memory[url.host] = it }
         }
+        return synchronized(lock) { entry.cookies.filter { it.matches(url) } }
+    }
+
+    private fun loadFromWebView(url: HttpUrl): MutableList<Cookie> {
+        val header = renderer.cookieHeader(url.toString())
+        val list = ArrayList<Cookie>()
+        if (header.isNotBlank()) {
+            header.split(";").forEach { part ->
+                val trimmed = part.trim()
+                if (trimmed.isNotEmpty()) runCatching { Cookie.parse(url, trimmed) }.getOrNull()?.let { list.add(it) }
+            }
+        }
+        return list
+    }
+
+    private companion object {
+        const val CACHE_TTL_MS = 5 * 60 * 1000L
     }
 }

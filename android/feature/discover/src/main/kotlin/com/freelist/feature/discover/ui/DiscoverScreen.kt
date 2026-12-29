@@ -134,8 +134,8 @@ private fun DiscoverListView(
 
     val categories = remember(albums, state.sourcePlatform, state.builtinFilter, showingSearch) {
         if (state.sourcePlatform == SourcePlatform.RSS) {
-            // RSS 订阅按各订阅源（播客标题）分组展示
-            if (showingSearch) emptyList() else albums.map { it.title.trim() }.filter { it.isNotBlank() }.distinct()
+            // RSS 订阅直接展示全部订阅条目，不再显示按标题分类的 chips
+            emptyList()
         } else if (state.sourcePlatform == SourcePlatform.BUILTIN && state.builtinFilter == BUILTIN_FILTER_ALL) {
             emptyList()
         } else {
@@ -148,7 +148,7 @@ private fun DiscoverListView(
     }
     val filtered = albums.filter { item ->
         if (state.sourcePlatform == SourcePlatform.RSS) {
-            category.isBlank() || item.title == category
+            true
         } else {
             category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
         }
