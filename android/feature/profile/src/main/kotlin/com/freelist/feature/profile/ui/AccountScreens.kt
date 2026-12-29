@@ -196,9 +196,22 @@ internal fun LoginScreen(
     onBack: () -> Unit,
     onQueryQuota: () -> Unit,
     onClaimReward: () -> Unit,
-    onQueryTasks: () -> Unit
+    onQueryTasks: () -> Unit,
+    onQueryAllQuotas: () -> Unit,
+    onSetPrimaryAccount: (String) -> Unit,
+    onLogoutAccount: (String) -> Unit
 ) {
     val account = state.stateOf(platform)
+    val accountIds = remember(welfare.accounts) {
+        welfare.accounts.mapNotNull { it.account.uid }.sorted().joinToString(",")
+    }
+
+    // 每次进入页面，以及新增/退出账号后自动刷新所有账号听时；切换主账号不重复请求
+    LaunchedEffect(platform, accountIds) {
+        if (platform == AccountPlatform.XIMALAYA && accountIds.isNotBlank()) {
+            onQueryAllQuotas()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -211,14 +224,50 @@ internal fun LoginScreen(
 
         SettingsMessageBanner(message = state.message, isError = state.isError)
 
-        if (account.loggedIn) {
-            LoggedInAccountCard(
-                account = account,
-                isBusy = state.isBusy,
-                onLogout = { viewModel.logout(platform) }
-            )
-            if (platform == AccountPlatform.XIMALAYA) {
-                SettingsSectionHeader(title = "听时奖励", subtitle = "仅登录状态下可用")
+        if (platform == AccountPlatform.XIMALAYA) {
+            val displayAccounts = if (welfare.accounts.isNotEmpty()) {
+                welfare.accounts
+            } else if (account.loggedIn) {
+                listOf(
+                    XimalayaAccountWelfare(
+                        account = account.copy(isPrimary = true),
+                        quotaSeconds = welfare.quotaSeconds,
+                        isQuerying = welfare.isBusy
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            if (displayAccounts.isNotEmpty()) {
+                SettingsSectionHeader(
+                    title = "已登录账号（${displayAccounts.size}/3）",
+                    subtitle = "主账号置顶，用于播放鉴权与领取听时"
+                )
+                displayAccounts.forEach { item ->
+                    item.account.uid?.let { uid ->
+                        XimalayaAccountCard(
+                            item = item,
+                            isBusy = state.isBusy,
+                            onSetPrimary = { onSetPrimaryAccount(uid) },
+                            onLogout = { onLogoutAccount(uid) }
+                        )
+                    }
+                }
+            }
+
+            if (displayAccounts.size < 3) {
+                SettingsSectionHeader(
+                    title = if (displayAccounts.isEmpty()) "登录账号" else "添加账号",
+                    subtitle = "支持验证码、扫码或 Cookie，最多保存 3 个账号"
+                )
+                LoginMethodPane(platform = platform, state = state, viewModel = viewModel)
+            } else {
+                SettingsMessageBanner(message = "已保存 3 个账号，退出一个后可继续添加", isError = false)
+            }
+
+            if (displayAccounts.isNotEmpty()) {
+                SettingsSectionHeader(title = "听时奖励", subtitle = "领取与任务操作使用当前主账号")
                 XimalayaWelfareCard(
                     welfare = welfare,
                     onQueryQuota = onQueryQuota,
@@ -226,36 +275,147 @@ internal fun LoginScreen(
                     onQueryTasks = onQueryTasks
                 )
             }
+        } else if (account.loggedIn) {
+            LoggedInAccountCard(
+                account = account,
+                isBusy = state.isBusy,
+                onLogout = { viewModel.logout(platform) }
+            )
         } else {
-            var tabIndex by rememberSaveable(platform) {
-                mutableIntStateOf(if (platform == AccountPlatform.XIMALAYA) 1 else 0)
-            }
-            PrimaryTabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
-                Tab(
-                    selected = tabIndex == 0,
-                    onClick = { tabIndex = 0 },
-                    text = { Text("账号密码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-                )
-                Tab(
-                    selected = tabIndex == 1,
-                    onClick = { tabIndex = 1 },
-                    text = { Text("验证码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 1) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-                )
-                Tab(
-                    selected = tabIndex == 2,
-                    onClick = { tabIndex = 2 },
-                    text = { Text("扫码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 2) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-                )
-            }
-
-            when (tabIndex) {
-                0 -> PasswordLoginPane(platform = platform, state = state, viewModel = viewModel)
-                1 -> SmsLoginPane(platform = platform, state = state, viewModel = viewModel)
-                else -> QrLoginPane(platform = platform, state = state, viewModel = viewModel)
-            }
+            LoginMethodPane(platform = platform, state = state, viewModel = viewModel)
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoginMethodPane(
+    platform: AccountPlatform,
+    state: AccountUiState,
+    viewModel: AccountViewModel
+) {
+    var tabIndex by rememberSaveable(platform) {
+        mutableIntStateOf(if (platform == AccountPlatform.XIMALAYA) 1 else 0)
+    }
+    PrimaryTabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
+        Tab(
+            selected = tabIndex == 0,
+            onClick = { tabIndex = 0 },
+            text = { Text("账号密码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+        )
+        Tab(
+            selected = tabIndex == 1,
+            onClick = { tabIndex = 1 },
+            text = { Text("验证码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 1) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+        )
+        Tab(
+            selected = tabIndex == 2,
+            onClick = { tabIndex = 2 },
+            text = { Text("扫码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 2) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+        )
+    }
+
+    when (tabIndex) {
+        0 -> PasswordLoginPane(platform = platform, state = state, viewModel = viewModel)
+        1 -> SmsLoginPane(platform = platform, state = state, viewModel = viewModel)
+        else -> QrLoginPane(platform = platform, state = state, viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun XimalayaAccountCard(
+    item: XimalayaAccountWelfare,
+    isBusy: Boolean,
+    onSetPrimary: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val account = item.account
+    SettingsCard {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AccountAvatar(avatarUrl = account.avatarUrl, fallbackText = account.displayName)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = account.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        if (account.isPrimary) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ) {
+                                Text(
+                                    text = "主账号",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = account.methodLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (item.isQuerying) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
+
+            account.loggedInAt?.let { at ->
+                Text(
+                    text = "登录时间 ${formatDateTime(at)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = when {
+                    item.isQuerying -> "正在查询当前听时…"
+                    item.error != null -> "听时查询失败：${item.error}"
+                    item.quotaSeconds != null -> "当前可用听时：${formatSeconds(item.quotaSeconds!!)}"
+                    else -> "等待查询当前听时"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (item.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "登录信息仅保存在本机，随应用专属存储隔离。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!account.isPrimary) {
+                    TextButton(onClick = onSetPrimary, enabled = !isBusy) {
+                        Text("设为主账号", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = onLogout, enabled = !isBusy) {
+                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }
 

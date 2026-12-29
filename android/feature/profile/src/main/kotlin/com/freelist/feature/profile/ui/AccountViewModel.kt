@@ -255,6 +255,22 @@ class AccountViewModel @Inject constructor(
     // Cookie 导入 / 退出登录
     // ---------------------------------------------------------------------
 
+    fun setPrimaryXimalayaAccount(uid: String) {
+        viewModelScope.launch {
+            runCatching { accountRepository.setPrimaryXimalayaAccount(uid) }
+                .onSuccess { AppFeedback.show("已切换主账号") }
+                .onFailure { AppFeedback.show(it.message ?: "主账号切换失败", isError = true) }
+        }
+    }
+
+    fun logoutXimalayaAccount(uid: String) {
+        viewModelScope.launch {
+            runCatching { accountRepository.logoutXimalayaAccount(uid) }
+                .onSuccess { AppFeedback.show("已退出账号 $uid") }
+                .onFailure { AppFeedback.show(it.message ?: "退出登录失败", isError = true) }
+        }
+    }
+
     fun importCookie(platform: AccountPlatform, raw: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, message = null, isError = false) }

@@ -46,7 +46,7 @@ interface XimalayaRepository {
     // ---- 听时 rewards ----
 
     /** 查询剩余听时（/lite-mobile/audi/func/v1/config） */
-    suspend fun queryQuota(): Result<ListenQuota>
+    suspend fun queryQuota(uid: String? = null): Result<ListenQuota>
 
     /** 查询听时奖励任务（queryVipDurationTask） */
     suspend fun queryRewardTasks(): Result<RewardTaskResult>

@@ -86,8 +86,10 @@ class XimalayaRepositoryImpl @Inject constructor(
         val restricted = public != null && public.isPaid && public.isAuthorized != true
         if (!restricted && !previewOnly && !publicUrl.isNullOrBlank()) return publicUrl
 
-        val credential = credentialStore.credential.first()
-        if (credential != null) {
+        // 主账号优先；主账号无听时或鉴权失败时，依次尝试其他已保存账号
+        val accounts = credentialStore.accounts.first()
+        for (saved in accounts) {
+            val credential = saved.credential
             val quota = runCatching {
                 api.queryListenQuota(credential.cookie, credential.uid, credential.deviceId)
             }.getOrNull()
@@ -129,6 +131,8 @@ class XimalayaRepositoryImpl @Inject constructor(
         Result.Success(PlatformCredentialState(loggedIn = true, uid = saved.uid))
     } catch (e: IllegalArgumentException) {
         Result.Failure(AppError.Remote(e.message ?: "登录信息格式不正确"))
+    } catch (e: IllegalStateException) {
+        Result.Failure(AppError.Remote(e.message ?: "账号数量已达上限"))
     } catch (t: Throwable) {
         Result.Failure(t.toAppError())
     }
@@ -141,8 +145,8 @@ class XimalayaRepositoryImpl @Inject constructor(
     // 听时 rewards
     // ---------------------------------------------------------------------
 
-    override suspend fun queryQuota(): Result<ListenQuota> {
-        val credential = credentialStore.credential.first()
+    override suspend fun queryQuota(uid: String?): Result<ListenQuota> {
+        val credential = credentialStore.getAccount(uid)?.credential
             ?: return Result.Failure(AppError.Unauthorized(XimalayaIds.LABEL))
         return try {
             val quota = api.queryListenQuota(credential.cookie, credential.uid, credential.deviceId)

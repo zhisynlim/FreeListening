@@ -120,7 +120,10 @@ fun ProfileScreen(
                     onBack = goBack,
                     onQueryQuota = settingsViewModel::queryQuota,
                     onClaimReward = settingsViewModel::claimReward,
-                    onQueryTasks = settingsViewModel::queryRewardTasks
+                    onQueryTasks = settingsViewModel::queryRewardTasks,
+                    onQueryAllQuotas = settingsViewModel::queryAllQuotas,
+                    onSetPrimaryAccount = accountViewModel::setPrimaryXimalayaAccount,
+                    onLogoutAccount = accountViewModel::logoutXimalayaAccount
                 )
             }
 

@@ -281,7 +281,7 @@ class SyncRepositoryImpl @Inject constructor(
         val feeds = rssDao.getFeeds()
         val feedItems = rssDao.getAllItems()
 
-        val xmCred = ximalayaCredentialStore.get()
+        val xmAccounts = ximalayaCredentialStore.getAccounts()
         val biliCred = biliCredentialStore.get()
         val xmMeta = accountMetaStore.get("ximalaya")
         val biliMeta = accountMetaStore.get("bilibili")
@@ -291,13 +291,16 @@ class SyncRepositoryImpl @Inject constructor(
             put("exportedAt", JsonPrimitive(System.currentTimeMillis()))
 
             put("accounts", buildJsonArray {
-                if (xmCred != null) add(buildJsonObject {
-                    put("platform", JsonPrimitive("ximalaya"))
-                    put("token", JsonPrimitive(xmCred.token))
-                    put("deviceId", JsonPrimitive(xmCred.deviceId))
-                    put("loginMethod", xmMeta.loginMethod.toJson())
-                    put("loggedInAt", xmMeta.loggedInAt.toJson())
-                })
+                xmAccounts.forEachIndexed { index, saved ->
+                    add(buildJsonObject {
+                        put("platform", JsonPrimitive("ximalaya"))
+                        put("token", JsonPrimitive(saved.credential.token))
+                        put("deviceId", JsonPrimitive(saved.credential.deviceId))
+                        put("loginMethod", (saved.loginMethod ?: xmMeta.loginMethod.takeIf { index == 0 }).toJson())
+                        put("loggedInAt", (saved.loggedInAt ?: xmMeta.loggedInAt.takeIf { index == 0 }).toJson())
+                        put("isPrimary", JsonPrimitive(index == 0))
+                    })
+                }
                 if (biliCred != null) add(buildJsonObject {
                     put("platform", JsonPrimitive("bilibili"))
                     put("uid", JsonPrimitive(biliCred.uid))
@@ -492,15 +495,27 @@ class SyncRepositoryImpl @Inject constructor(
                 "ximalaya" -> {
                     val token = obj.str("token")
                     if (!token.isNullOrBlank()) {
-                        ximalayaCredentialStore.saveDirect(token, obj.str("deviceId").orEmpty())
-                        accountMetaStore.save(
-                            "ximalaya",
-                            com.freelist.data.account.AccountMeta(
+                        val saved = runCatching {
+                            ximalayaCredentialStore.saveDirect(
+                                token = token,
+                                deviceId = obj.str("deviceId").orEmpty(),
                                 loginMethod = obj.str("loginMethod"),
                                 loggedInAt = obj.long("loggedInAt")
                             )
-                        )
-                        accounts++
+                        }.getOrNull()
+                        if (saved != null) {
+                            if (obj.bool("isPrimary") == true) {
+                                ximalayaCredentialStore.setPrimary(saved.uid)
+                            }
+                            accountMetaStore.save(
+                                "ximalaya",
+                                com.freelist.data.account.AccountMeta(
+                                    loginMethod = obj.str("loginMethod"),
+                                    loggedInAt = obj.long("loggedInAt")
+                                )
+                            )
+                            accounts++
+                        }
                     }
                 }
 

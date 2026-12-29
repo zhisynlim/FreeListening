@@ -22,6 +22,15 @@ interface AccountRepository {
 
     fun observeAllAccounts(): Flow<List<AccountState>>
 
+    /** 喜马拉雅多账号列表，主账号始终位于首位 */
+    fun observeXimalayaAccounts(): Flow<List<AccountState>>
+
+    /** 切换喜马拉雅主账号，播放鉴权与听时奖励使用该账号 */
+    suspend fun setPrimaryXimalayaAccount(uid: String)
+
+    /** 仅退出指定喜马拉雅账号，不影响其他已保存账号 */
+    suspend fun logoutXimalayaAccount(uid: String)
+
     /** 发送短信验证码；喜马拉雅需要先完成极验滑块（[captcha]） */
     suspend fun sendSmsCode(platform: AccountPlatform, phone: String, captcha: SmsCaptcha? = null): Result<Unit>
 

@@ -1,8 +1,16 @@
 package com.freelist.feature.profile.ui
 
+import com.freelist.domain.model.AccountState
 import com.freelist.domain.model.AppearanceSettings
 import com.freelist.domain.model.PlaybackPreferences
 import com.freelist.domain.model.ShelfGroup
+
+data class XimalayaAccountWelfare(
+    val account: AccountState,
+    val quotaSeconds: Long? = null,
+    val isQuerying: Boolean = false,
+    val error: String? = null
+)
 
 /** 喜马拉雅「听时奖励」界面状态 */
 data class WelfareUiState(
@@ -12,7 +20,9 @@ data class WelfareUiState(
     val quotaSeconds: Long? = null,
     /** 一次性提示文案 */
     val message: String? = null,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val accounts: List<XimalayaAccountWelfare> = emptyList(),
+    val isRefreshingAccounts: Boolean = false
 )
 
 /** 设置主页 UI 状态 */

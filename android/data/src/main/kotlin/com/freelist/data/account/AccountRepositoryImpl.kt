@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,17 +39,61 @@ class AccountRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        // 将旧版单账号的登录方式 / 登录时间迁入多账号条目，避免后续添加账号时丢失
+        scope.launch {
+            val saved = ximalayaCredentialStore.getAccounts()
+            val current = saved.singleOrNull()
+            if (current != null && (current.loginMethod == null || current.loggedInAt == null)) {
+                val legacy = metaStore.get(AccountPlatform.XIMALAYA.key)
+                if (legacy.loginMethod != null || legacy.loggedInAt != null) {
+                    runCatching {
+                        ximalayaCredentialStore.saveDirect(
+                            token = current.credential.token,
+                            deviceId = current.credential.deviceId,
+                            loginMethod = current.loginMethod ?: legacy.loginMethod,
+                            loggedInAt = current.loggedInAt ?: legacy.loggedInAt
+                        )
+                    }
+                }
+            }
+        }
         // 启动时把本机已保存的 B 站登录 Cookie 注入内容接口客户端
         scope.launch {
             runCatching { biliCredentialStore.get()?.let { biliApi.applyLoginCookies(it.cookieMap) } }
         }
     }
 
+    override fun observeXimalayaAccounts(): Flow<List<AccountState>> =
+        combine(ximalayaCredentialStore.accounts, metaStore.observe(AccountPlatform.XIMALAYA.key)) { saved, legacyMeta ->
+            saved.mapIndexed { index, item ->
+                val meta = AccountMeta(
+                    loginMethod = item.loginMethod ?: legacyMeta.loginMethod.takeIf { index == 0 && saved.size == 1 },
+                    loggedInAt = item.loggedInAt ?: legacyMeta.loggedInAt.takeIf { index == 0 && saved.size == 1 }
+                )
+                stateOf(
+                    platform = AccountPlatform.XIMALAYA,
+                    loggedIn = true,
+                    uid = item.credential.uid,
+                    meta = meta
+                ).copy(isPrimary = index == 0)
+            }
+        }
+
+    override suspend fun setPrimaryXimalayaAccount(uid: String) {
+        ximalayaCredentialStore.setPrimary(uid)
+    }
+
+    override suspend fun logoutXimalayaAccount(uid: String) {
+        ximalayaCredentialStore.remove(uid)
+        if (ximalayaCredentialStore.getAccounts().isEmpty()) {
+            metaStore.clear(AccountPlatform.XIMALAYA.key)
+        }
+    }
+
     override fun observeAccount(platform: AccountPlatform): Flow<AccountState> = when (platform) {
-        AccountPlatform.XIMALAYA -> combine(
-            ximalayaCredentialStore.credential,
-            metaStore.observe(platform.key)
-        ) { cred, meta -> stateOf(platform, cred != null, cred?.uid, meta) }
+        AccountPlatform.XIMALAYA -> observeXimalayaAccounts().map { accounts ->
+            accounts.firstOrNull() ?: stateOf(platform, false, null, AccountMeta())
+        }
 
         AccountPlatform.BILIBILI -> combine(
             biliCredentialStore.credential,
@@ -116,13 +161,18 @@ class AccountRepositoryImpl @Inject constructor(
         platform: AccountPlatform,
         phone: String,
         code: String
-    ): Result<AccountState> = when (platform) {
+    ): Result<AccountState> {
+        return when (platform) {
         AccountPlatform.XIMALAYA -> {
             val r = ximalayaLoginApi.loginWithSms(phone, code)
             val token = r.token
             if (r.success && !token.isNullOrBlank()) {
                 val device = r.deviceId ?: ("sms" + System.currentTimeMillis().toString(16))
-                ximalayaCredentialStore.saveDirect(token, device)
+                try {
+                    ximalayaCredentialStore.saveDirect(token, device, loginMethod = "sms")
+                } catch (e: IllegalStateException) {
+                    return Result.Failure(AppError.Remote(e.message ?: "账号数量已达上限"))
+                }
                 metaStore.save(
                     AccountPlatform.XIMALAYA.key,
                     AccountMeta(loginMethod = "sms", loggedInAt = System.currentTimeMillis())
@@ -144,6 +194,7 @@ class AccountRepositoryImpl @Inject constructor(
             val r = biliLoginApi.loginWithSms(phone, code)
             if (r.success) saveBiliLogin(r.cookies, "sms")
             else Result.Failure(AppError.Remote(r.message ?: "验证码登录失败"))
+        }
         }
     }
 
@@ -228,7 +279,11 @@ class AccountRepositoryImpl @Inject constructor(
                     Result.Success(QrLoginPoll(QrLoginStatus.WAITING))
                 } else {
                     val device = poll.deviceId ?: ("qr" + System.currentTimeMillis().toString(16))
-                    ximalayaCredentialStore.saveDirect(token, device)
+                    try {
+                        ximalayaCredentialStore.saveDirect(token, device, loginMethod = "qr")
+                    } catch (e: IllegalStateException) {
+                        return Result.Failure(AppError.Remote(e.message ?: "账号数量已达上限"))
+                    }
                     metaStore.save(
                         AccountPlatform.XIMALAYA.key,
                         AccountMeta(loginMethod = "qr", loggedInAt = System.currentTimeMillis())
@@ -270,6 +325,8 @@ class AccountRepositoryImpl @Inject constructor(
                 )
             } catch (e: IllegalArgumentException) {
                 Result.Failure(AppError.Remote(e.message ?: "登录信息格式不正确"))
+            } catch (e: IllegalStateException) {
+                Result.Failure(AppError.Remote(e.message ?: "账号数量已达上限"))
             }
 
             AccountPlatform.BILIBILI -> {

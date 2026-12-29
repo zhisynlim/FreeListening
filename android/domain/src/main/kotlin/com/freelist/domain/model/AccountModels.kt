@@ -19,7 +19,8 @@ data class AccountState(
     val avatarUrl: String? = null,
     /** password / sms / qr / cookie */
     val loginMethod: String? = null,
-    val loggedInAt: Long? = null
+    val loggedInAt: Long? = null,
+    val isPrimary: Boolean = false
 ) {
     val displayName: String
         get() = nickname?.takeIf { it.isNotBlank() } ?: uid?.let { "UID $it" } ?: "已登录"
