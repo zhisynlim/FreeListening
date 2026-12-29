@@ -2,6 +2,7 @@ package com.freelist.data.ximalaya
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -132,7 +133,7 @@ class XimalayaCredentialStore @Inject constructor(
         return listOf(SavedAccount(Credential(token, device)))
     }
 
-    private fun writeAccounts(prefs: Preferences, accounts: List<SavedAccount>) {
+    private fun writeAccounts(prefs: MutablePreferences, accounts: List<SavedAccount>) {
         val normalized = accounts.distinctBy { it.credential.uid }.take(MAX_ACCOUNTS)
         prefs[Keys.ACCOUNTS] = encodeAccounts(normalized)
         val primary = normalized.firstOrNull()?.credential
