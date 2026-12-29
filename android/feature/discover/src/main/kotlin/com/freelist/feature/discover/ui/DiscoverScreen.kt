@@ -146,11 +146,13 @@ private fun DiscoverListView(
                 .take(24)
         }
     }
-    val filtered = albums.filter { item ->
-        if (state.sourcePlatform == SourcePlatform.RSS) {
-            true
-        } else {
-            category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
+    val filtered = remember(albums, state.sourcePlatform, category) {
+        albums.filter { item ->
+            if (state.sourcePlatform == SourcePlatform.RSS) {
+                true
+            } else {
+                category.isBlank() || item.category.orEmpty().contains(category, ignoreCase = true)
+            }
         }
     }
 
@@ -313,7 +315,7 @@ private fun DiscoverListView(
             if (filtered.isEmpty() && searchError == null) {
                 item { EmptyHint("没有找到相关内容，换个关键词试试") }
             }
-            items(filtered, key = { it.id }) { album ->
+            items(filtered, key = { it.id }, contentType = { "collection" }) { album ->
                 AlbumRow(album = album, onClick = { viewModel.openAlbum(album) })
             }
         } else {
@@ -335,7 +337,7 @@ private fun DiscoverListView(
                     )
                 }
             }
-            items(filtered, key = { it.id }) { album ->
+            items(filtered, key = { it.id }, contentType = { "collection" }) { album ->
                 AlbumRow(album = album, onClick = { viewModel.openAlbum(album) })
             }
         }

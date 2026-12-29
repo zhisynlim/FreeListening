@@ -296,8 +296,14 @@ class LibraryViewModel @Inject constructor(
         resumeMs: Long = 0L,
         localOverride: String? = null
     ) {
+        if (items.isEmpty()) return
+        val safeStartIndex = startIndex.coerceIn(items.indices)
+        val startItemId = items[safeStartIndex].id
+        val localUris = runCatching { downloadRepository.localUris(items.map { it.id }) }
+            .getOrDefault(emptyMap())
         val enriched = items.map { item ->
-            val local = localOverride ?: runCatching { downloadRepository.localUri(item.id) }.getOrNull()
+            // 已下载入口的强制本地地址只属于被点击的那一集，不能覆盖整个播放队列
+            val local = localOverride.takeIf { item.id == startItemId } ?: localUris[item.id]
             item.copy(
                 collectionTitle = item.collectionTitle ?: collection?.title,
                 author = item.author ?: collection?.author,
@@ -306,9 +312,9 @@ class LibraryViewModel @Inject constructor(
             )
         }
         val resume = if (resumeMs > 0L) resumeMs else runCatching {
-            libraryRepository.getProgress(ItemType.EPISODE.name, enriched[startIndex].id)?.positionMs ?: 0L
+            libraryRepository.getProgress(ItemType.EPISODE.name, enriched[safeStartIndex].id)?.positionMs ?: 0L
         }.getOrDefault(0L)
-        playerController.playPlaylist(enriched, startIndex, resume)
+        playerController.playPlaylist(enriched, safeStartIndex, resume)
     }
 
     // ---- 长按操作 ----

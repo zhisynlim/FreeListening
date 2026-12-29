@@ -249,6 +249,16 @@ class DownloadRepositoryImpl @Inject constructor(
         return record.toInfo().localUri
     }
 
+    override suspend fun localUris(itemIds: Collection<String>): Map<String, String> {
+        // SQLite 对单个 IN 查询的宿主参数数量有限，分批同时覆盖长节目单
+        return itemIds.distinct().chunked(SQLITE_QUERY_BATCH_SIZE)
+            .flatMap { ids -> downloadDao.getDownloadsByIds(ids) }
+            .mapNotNull { record ->
+                record.toInfo().localUri?.let { uri -> record.itemId to uri }
+            }
+            .toMap()
+    }
+
     // ---------------------------------------------------------------------
     // 下载执行
     // ---------------------------------------------------------------------
@@ -426,6 +436,7 @@ class DownloadRepositoryImpl @Inject constructor(
         const val ITEM_TYPE = "EPISODE"
         const val PROGRESS_INTERVAL_MS = 300L
         const val STALE_PART_AGE_MS = 5 * 60_000L
+        const val SQLITE_QUERY_BATCH_SIZE = 500
 
         /** 喜马拉雅 CDN 对浏览器 UA 返回 403，ExoPlayer 风格 UA 可正常返回音频流 */
         const val HTTP_USER_AGENT = "ExoPlayerLib/1.4.1 (Linux; Android 13) ExoPlayerLib/1.4.1"

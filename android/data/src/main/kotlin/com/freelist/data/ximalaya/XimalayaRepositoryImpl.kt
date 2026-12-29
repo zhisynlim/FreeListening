@@ -19,6 +19,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -51,17 +53,21 @@ class XimalayaRepositoryImpl @Inject constructor(
     override suspend fun albumTracksAll(albumId: String): List<PlayableItem> {
         val rawId = XimalayaIds.rawId(albumId)
         val first = runCatching { api.albumTracks(rawId, 1, pageSize = ALL_TRACKS_PAGE_SIZE) }.getOrNull()
-            ?: return emptyList()
+            ?: throw IOException("节目单首页加载失败，请稍后重试")
         val lastPage = first.maxPageId.coerceAtMost(MAX_ALL_PAGES)
         val rest: List<XmTrack> = if (lastPage <= 1) {
             emptyList()
         } else {
             coroutineScope {
+                // 分页仍然并行，但限制并发数，避免长节目一次发出过多请求触发限流
+                val pageLimit = Semaphore(MAX_PARALLEL_TRACK_PAGES)
                 (2..lastPage).map { page ->
                     async {
-                        runCatching { api.albumTracks(rawId, page, pageSize = ALL_TRACKS_PAGE_SIZE)?.tracks }
-                            .getOrNull()
-                            .orEmpty()
+                        pageLimit.withPermit {
+                            runCatching {
+                                api.albumTracks(rawId, page, pageSize = ALL_TRACKS_PAGE_SIZE)?.tracks
+                            }.getOrNull() ?: throw IOException("节目单第 $page 页加载失败，请重试")
+                        }
                     }
                 }.awaitAll().flatten()
             }
@@ -263,5 +269,8 @@ class XimalayaRepositoryImpl @Inject constructor(
 
         /** 整专辑最多翻页数（防止异常 maxPageId 导致请求爆炸） */
         const val MAX_ALL_PAGES = 40
+
+        /** 分页拉取并发上限，兼顾加载速度与接口稳定性 */
+        const val MAX_PARALLEL_TRACK_PAGES = 4
     }
 }

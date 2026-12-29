@@ -23,6 +23,7 @@ import com.freelist.domain.repository.ResolvedAudio
 import com.freelist.domain.repository.XimalayaRepository
 import com.freelist.player.controller.PlayerController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -55,6 +56,9 @@ class DiscoverViewModel @Inject constructor(
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
     private val tracksMutex = Mutex()
     private var bookmarksJob: Job? = null
+    private var platformLoadJob: Job? = null
+    private var searchJob: Job? = null
+    private var albumJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -119,6 +123,8 @@ class DiscoverViewModel @Inject constructor(
     /** 切换内容源（喜马拉雅 / 哔哩哔哩 / 其他来源），清空搜索与详情后重新加载列表 */
     fun setSource(platform: SourcePlatform) {
         if (_uiState.value.sourcePlatform == platform) return
+        searchJob?.cancel()
+        albumJob?.cancel()
         _uiState.update {
             it.copy(
                 sourcePlatform = platform,
@@ -130,6 +136,7 @@ class DiscoverViewModel @Inject constructor(
                 albumTracks = emptyList(),
                 trackError = null,
                 isLoadingTracks = false,
+                isSearching = false,
                 trackPage = 0,
                 hasMoreTracks = true,
                 allTracksLoaded = false,
@@ -142,32 +149,44 @@ class DiscoverViewModel @Inject constructor(
 
     fun setBuiltinFilter(filter: String) {
         if (_uiState.value.sourcePlatform != SourcePlatform.BUILTIN || _uiState.value.builtinFilter == filter) return
+        searchJob?.cancel()
         _uiState.update {
             it.copy(
                 builtinFilter = filter,
                 searchResults = null,
                 searchKeyword = "",
-                searchError = null
+                searchError = null,
+                isSearching = false
             )
         }
         refreshPlatformAlbums()
     }
 
-    /** 刷新当前内容源的热播榜 */
+    /** 刷新当前内容源的热播榜；取消过期请求，避免快速切换来源后旧结果覆盖新页面 */
     fun refreshPlatformAlbums() {
-        val platform = _uiState.value.sourcePlatform
-        viewModelScope.launch {
+        val snapshot = _uiState.value
+        val platform = snapshot.sourcePlatform
+        val filter = snapshot.builtinFilter
+        platformLoadJob?.cancel()
+        platformLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPlatform = true, platformError = null) }
             runCatching { currentHot(platform) }
                 .onSuccess { albums ->
-                    _uiState.update { it.copy(isLoadingPlatform = false, platformAlbums = albums) }
+                    _uiState.update { state ->
+                        if (state.sourcePlatform == platform && state.builtinFilter == filter) {
+                            state.copy(isLoadingPlatform = false, platformAlbums = albums)
+                        } else state
+                    }
                 }
                 .onFailure { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingPlatform = false,
-                            platformError = throwable.message ?: "${sourceLabel(platform)}内容加载失败，请稍后重试"
-                        )
+                    if (throwable is CancellationException) return@launch
+                    _uiState.update { state ->
+                        if (state.sourcePlatform == platform && state.builtinFilter == filter) {
+                            state.copy(
+                                isLoadingPlatform = false,
+                                platformError = throwable.message ?: "${sourceLabel(platform)}内容加载失败，请稍后重试"
+                            )
+                        } else state
                     }
                 }
         }
@@ -177,29 +196,37 @@ class DiscoverViewModel @Inject constructor(
         _uiState.update { it.copy(keyword = value) }
     }
 
-    /** 搜索当前内容源 */
+    /** 搜索当前内容源；新的搜索会取消旧请求，避免慢请求覆盖新关键词结果 */
     fun search() {
-        val keyword = _uiState.value.keyword.trim()
+        val snapshot = _uiState.value
+        val keyword = snapshot.keyword.trim()
         if (keyword.isEmpty()) return
-        val platform = _uiState.value.sourcePlatform
-        viewModelScope.launch {
+        val platform = snapshot.sourcePlatform
+        val filter = snapshot.builtinFilter
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearching = true, searchError = null) }
             runCatching { currentSearch(platform, keyword) }
                 .onSuccess { results ->
-                    _uiState.update {
-                        it.copy(
-                            isSearching = false,
-                            searchResults = results,
-                            searchKeyword = keyword
-                        )
+                    _uiState.update { state ->
+                        if (state.sourcePlatform == platform && state.builtinFilter == filter) {
+                            state.copy(
+                                isSearching = false,
+                                searchResults = results,
+                                searchKeyword = keyword
+                            )
+                        } else state
                     }
                 }
                 .onFailure { throwable ->
-                    _uiState.update {
-                        it.copy(
-                            isSearching = false,
-                            searchError = throwable.message ?: "搜索失败，请稍后重试"
-                        )
+                    if (throwable is CancellationException) return@launch
+                    _uiState.update { state ->
+                        if (state.sourcePlatform == platform && state.builtinFilter == filter) {
+                            state.copy(
+                                isSearching = false,
+                                searchError = throwable.message ?: "搜索失败，请稍后重试"
+                            )
+                        } else state
                     }
                 }
         }
@@ -207,7 +234,10 @@ class DiscoverViewModel @Inject constructor(
 
     /** 退出搜索结果，回到热播榜 */
     fun clearSearch() {
-        _uiState.update { it.copy(searchResults = null, searchKeyword = "", searchError = null) }
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(searchResults = null, searchKeyword = "", searchError = null, isSearching = false)
+        }
     }
 
     /** 打开合集详情并加载第一页声音 */
@@ -224,11 +254,18 @@ class DiscoverViewModel @Inject constructor(
             )
         }
         observeCollectionBookmarks(collection.id)
-        viewModelScope.launch {
-            if (detailSourceOf(collection.id) != DetailSource.XIMALAYA) {
-                launch { loadTracks(page = 1, replace = true) }
+        albumJob?.cancel()
+        albumJob = viewModelScope.launch {
+            // 官方详情与节目单互不依赖，并行请求可缩短进入详情页的等待时间
+            val detailRequest = async { runCatching { currentDetail(collection.id) }.getOrNull() }
+            val tracksRequest = launch {
+                if (detailSourceOf(collection.id) == DetailSource.XIMALAYA) {
+                    loadAllTracks()
+                } else {
+                    loadTracks(page = 1, replace = true)
+                }
             }
-            val detail = runCatching { currentDetail(collection.id) }.getOrNull()
+            val detail = detailRequest.await()
             if (detail != null) {
                 _uiState.update { state ->
                     if (state.selectedAlbum?.id == collection.id) {
@@ -238,9 +275,7 @@ class DiscoverViewModel @Inject constructor(
                     }
                 }
             }
-            if (detailSourceOf(collection.id) == DetailSource.XIMALAYA) {
-                loadAllTracks()
-            }
+            tracksRequest.join()
         }
     }
 
@@ -258,6 +293,7 @@ class DiscoverViewModel @Inject constructor(
 
     fun closeAlbum() {
         bookmarksJob?.cancel()
+        albumJob?.cancel()
         // 保留 albumTracks / bookmarks 供预测性返回退场动画继续绘制，下次 openAlbum 时会重新初始化
         _uiState.update {
             it.copy(
@@ -385,7 +421,10 @@ class DiscoverViewModel @Inject constructor(
         loadAllTracks()
         val tracks = _uiState.value.albumTracks
         var tapped = tracks.firstOrNull { it.id == track.id } ?: track
-        val tappedLocal = runCatching { downloadRepository.localUri(tapped.id) }.getOrNull()
+        val localUris = runCatching {
+            downloadRepository.localUris((tracks + tapped).map { it.id })
+        }.getOrDefault(emptyMap())
+        val tappedLocal = localUris[tapped.id]
         val needsFreshResolve = detailSourceOf(tapped.collectionId) == DetailSource.XIMALAYA || tapped.id.startsWith("plugin:") || tapped.audioUrl.isNullOrBlank()
         if (tappedLocal == null && needsFreshResolve) {
             val resolved = runCatching { resolvePlayMedia(tapped) }.getOrNull()
@@ -406,8 +445,7 @@ class DiscoverViewModel @Inject constructor(
             )
         }
         val withLocal = baseList.map { item ->
-            val localUri = runCatching { downloadRepository.localUri(item.id) }.getOrNull()
-            if (localUri != null) item.copy(audioUrl = localUri) else item
+            localUris[item.id]?.let { localUri -> item.copy(audioUrl = localUri) } ?: item
         }
         val startIndex = withLocal.indexOfFirst { it.id == tapped.id }
         if (startIndex < 0) {

@@ -3,7 +3,7 @@
 基于 Kotlin + Jetpack Compose + Material 3（M3 Expressive）的安卓原生播客 / 听书应用工程。
 
 - 应用包名：`com.freelist.app`
-- 当前版本：`0.2.0`（versionCode 61）
+- 当前版本：`0.3.1`（versionCode 76）
 - 启动器名称：随心听书
 - 当前版本产品说明：[../docs/FreeListening-需求文档.md](../docs/FreeListening-需求文档.md)
 - 当前版本技术设计：[../docs/FreeListening-技术设计文档.md](../docs/FreeListening-技术设计文档.md)

@@ -2,7 +2,7 @@
   <img src="icon_ref/default.png" width="96" alt="随心听书图标" />
   <h1>随心听书 FreeListening</h1>
   <p>听你想听 · 随心而听</p>
-  <p><a href="https://github.com/zhisynlim/FreeListening/releases/latest"><strong>下载最新版 APK（v0.3.0）</strong></a></p>
+  <p><a href="https://github.com/zhisynlim/FreeListening/releases/latest"><strong>下载最新版 APK（v0.3.1）</strong></a></p>
 </div>
 
 随心听书是一款开源的安卓原生听书与播客客户端，界面采用 Material You（M3 / M3 Expressive）与动态取色设计。聚合喜马拉雅、哔哩哔哩、RSS 与 JS 插件书源，覆盖发现、收藏、播放、离线下载与跨设备备份的完整收听体验。
@@ -26,7 +26,7 @@
   - 支持单集下载、批量与区间下载，已下载内容优先离线播放。
   - 自动预缓存后续章节，可配置集数、Wi-Fi 限制与存储上限。
 - **账号与数据同步**
-  - 喜马拉雅支持密码、短信验证码、扫码登录及听时查询与领取；哔哩哔哩支持扫码登录。
+  - 喜马拉雅支持短信验证码、扫码与 Cookie 登录，最多保存 3 个账号；主账号置顶，听时不足时自动尝试其他账号，并支持听时查询与领取。哔哩哔哩支持密码、验证码与扫码登录。
   - 坚果云 WebDAV 手动备份与恢复书架、收听进度、书签、订阅源与账号配置。
 - **个性化设置**
   - Material You 动态取色或自选主题色、字体大小、底栏顺序与显隐、默认启动页。
@@ -34,7 +34,7 @@
 
 ## 下载与安装
 
-- **正式版 Release**：前往 [Releases](https://github.com/zhisynlim/FreeListening/releases) 下载 [FreeListening-v0.3.0.apk](https://github.com/zhisynlim/FreeListening/releases/download/v0.3.0/FreeListening-v0.3.0.apk)。
+- **正式版 Release**：前往 [Releases](https://github.com/zhisynlim/FreeListening/releases) 下载 [FreeListening-v0.3.1.apk](https://github.com/zhisynlim/FreeListening/releases/download/v0.3.1/FreeListening-v0.3.1.apk)。
 - **系统要求**：Android 8.0（API 26）及以上。
 - 项目内调试与 Release 构建使用固定签名，覆盖安装可直接升级并保留数据。
 

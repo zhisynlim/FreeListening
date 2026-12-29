@@ -39,4 +39,7 @@ interface DownloadRepository {
 
     /** 若已下载完成，返回可交给播放器的本地 file:// Uri，否则返回 null */
     suspend fun localUri(itemId: String): String?
+
+    /** 批量读取本地播放地址，避免长节目单开播时逐集查询数据库 */
+    suspend fun localUris(itemIds: Collection<String>): Map<String, String>
 }

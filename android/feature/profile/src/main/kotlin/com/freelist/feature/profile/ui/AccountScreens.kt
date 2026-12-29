@@ -185,7 +185,7 @@ internal fun XimalayaWelfareCard(
     }
 }
 
-/** 平台登录界面：账号密码 / 验证码 / 扫码 三种方式 */
+/** 平台登录界面：哔哩哔哩支持密码，喜马拉雅仅支持验证码、扫码与 Cookie */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LoginScreen(
@@ -296,31 +296,39 @@ private fun LoginMethodPane(
     state: AccountUiState,
     viewModel: AccountViewModel
 ) {
-    var tabIndex by rememberSaveable(platform) {
-        mutableIntStateOf(if (platform == AccountPlatform.XIMALAYA) 1 else 0)
+    val methods = remember(platform) {
+        if (platform == AccountPlatform.XIMALAYA) {
+            listOf("验证码", "扫码")
+        } else {
+            listOf("账号密码", "验证码", "扫码")
+        }
     }
-    PrimaryTabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
-        Tab(
-            selected = tabIndex == 0,
-            onClick = { tabIndex = 0 },
-            text = { Text("账号密码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 0) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-        )
-        Tab(
-            selected = tabIndex == 1,
-            onClick = { tabIndex = 1 },
-            text = { Text("验证码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 1) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-        )
-        Tab(
-            selected = tabIndex == 2,
-            onClick = { tabIndex = 2 },
-            text = { Text("扫码", style = MaterialTheme.typography.titleSmall, fontWeight = if (tabIndex == 2) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
-        )
+    var tabIndex by rememberSaveable(platform) { mutableIntStateOf(0) }
+    val selectedTabIndex = tabIndex.coerceIn(methods.indices)
+    PrimaryTabRow(selectedTabIndex = selectedTabIndex, containerColor = Color.Transparent) {
+        methods.forEachIndexed { index, method ->
+            Tab(
+                selected = selectedTabIndex == index,
+                onClick = { tabIndex = index },
+                text = {
+                    Text(
+                        text = method,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selectedTabIndex == index) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+            )
+        }
     }
 
-    when (tabIndex) {
-        0 -> PasswordLoginPane(platform = platform, state = state, viewModel = viewModel)
-        1 -> SmsLoginPane(platform = platform, state = state, viewModel = viewModel)
+    when (methods[selectedTabIndex]) {
+        "账号密码" -> PasswordLoginPane(platform = platform, state = state, viewModel = viewModel)
+        "验证码" -> SmsLoginPane(platform = platform, state = state, viewModel = viewModel)
         else -> QrLoginPane(platform = platform, state = state, viewModel = viewModel)
+    }
+    if (platform == AccountPlatform.XIMALAYA) {
+        CookieImportRow(platform = platform, state = state, viewModel = viewModel)
     }
 }
 
@@ -488,17 +496,10 @@ private fun PasswordLoginPane(
     var password by rememberSaveable(platform) { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (platform == AccountPlatform.XIMALAYA) {
-            SettingsMessageBanner(
-                message = "喜马拉雅未开放网页账号密码登录接口，请使用「验证码」登录或「扫码」登录；也可在下方导入极速版 Cookie。",
-                isError = false
-            )
-        } else if (platform == AccountPlatform.BILIBILI) {
-            SettingsMessageBanner(
-                message = "哔哩哔哩在风险环境下会要求滑块验证（极客验证），若提示验证码错误请改用「扫码」登录。",
-                isError = false
-            )
-        }
+        SettingsMessageBanner(
+            message = "哔哩哔哩在风险环境下会要求滑块验证（极客验证），若提示验证码错误请改用「扫码」登录。",
+            isError = false
+        )
 
         OutlinedTextField(
             value = account,
@@ -532,10 +533,6 @@ private fun PasswordLoginPane(
             }
         }
 
-        // 喜马拉雅：网页未开放密码登录，提供极速版 Cookie 导入兜底
-        if (platform == AccountPlatform.XIMALAYA) {
-            CookieImportRow(platform = platform, state = state, viewModel = viewModel)
-        }
     }
 }
 

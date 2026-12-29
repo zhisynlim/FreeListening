@@ -31,6 +31,9 @@ interface DownloadDao {
     @Query("SELECT * FROM download_record WHERE id = :id")
     suspend fun getDownloadById(id: String): DownloadRecordEntity?
 
+    @Query("SELECT * FROM download_record WHERE id IN (:ids)")
+    suspend fun getDownloadsByIds(ids: List<String>): List<DownloadRecordEntity>
+
     @Query("UPDATE download_record SET status = :status, progress = :progress WHERE id = :id")
     suspend fun updateDownloadStatus(id: String, status: String, progress: Int)
 
